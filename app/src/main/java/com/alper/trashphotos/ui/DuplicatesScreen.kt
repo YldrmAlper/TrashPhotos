@@ -3,6 +3,7 @@ package com.alper.trashphotos.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -384,6 +385,22 @@ private fun DupDetailDialog(
                     .weight(1f)
                     .fillMaxWidth()
                     .pointerInput(current.mediaId) {
+                        detectTapGestures(
+                            onDoubleTap = { tap ->
+                                if (scale > 1.05f) {
+                                    scale = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    scale = 2.6f
+                                    pan = Offset(
+                                        (size.width / 2f - tap.x) * 1.6f,
+                                        (size.height / 2f - tap.y) * 1.6f,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(current.mediaId) {
                         detectTransformGestures { _, panChange, zoom, _ ->
                             scale = (scale * zoom).coerceIn(1f, 6f)
                             pan = if (scale == 1f) Offset.Zero else pan + panChange
@@ -486,3 +503,4 @@ private fun DupDetailDialog(
         }
     }
 }
+

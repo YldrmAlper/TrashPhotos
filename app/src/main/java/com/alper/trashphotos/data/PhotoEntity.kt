@@ -43,9 +43,11 @@ data class PhotoEntity(
     val foodScore: Float? = null,
     val labels: String? = null,
     val hasBarcode: Boolean? = null,
+    val textSnippet: String? = null,
 
     // Kullanıcı durumu
     val isReviewed: Boolean = false,
+    val reviewedAt: Long? = null,
     val inTrashQueue: Boolean = false,
     val queuedAt: Long? = null,
     val trashedAt: Long? = null,
@@ -69,4 +71,22 @@ data class DupCandidate(
     val dHash: Long,
     val blurVar: Float?,
 )
+
+data class MonthBucket(
+    val yearMonth: String,
+    val total: Int,
+    val cleaned: Int,
+    val pendingBytes: Long,
+) {
+    val pending: Int get() = (total - cleaned).coerceAtLeast(0)
+}
+
+data class FolderBucket(
+    val relativePath: String,
+    val total: Int,
+    val cleaned: Int,
+    val pendingBytes: Long,
+) {
+    val pending: Int get() = (total - cleaned).coerceAtLeast(0)
+}
 

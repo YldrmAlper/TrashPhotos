@@ -132,9 +132,9 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val uri = GallerySync.uriOf(mediaId)
         try {
             val res = analyzer.analyze(uri)
-            dao.updateMl(mediaId, res.charCount, res.faceCount, res.foodScore, res.labels, res.hasBarcode)
+            dao.updateMl(mediaId, res.charCount, res.faceCount, res.foodScore, res.labels, res.hasBarcode, res.textSnippet)
         } catch (_: Exception) {
-            dao.updateMl(mediaId, 0, 0, 0f, null, false)
+            dao.updateMl(mediaId, 0, 0, 0f, null, false, null)
         }
     }
 

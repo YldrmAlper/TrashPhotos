@@ -46,6 +46,7 @@ fun SwipeScreen(
     val deck by vm.deck.collectAsStateWithLifecycle()
     val pending by vm.filteredCount.collectAsStateWithLifecycle()
     val selected by vm.filters.collectAsStateWithLifecycle()
+    val activeScope by vm.scope.collectAsStateWithLifecycle()
     val queued by vm.queueCount.collectAsStateWithLifecycle()
     val mlScanned by vm.mlScanned.collectAsStateWithLifecycle()
     var viewing by remember { mutableStateOf<PhotoEntity?>(null) }
@@ -70,6 +71,15 @@ fun SwipeScreen(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            activeScope?.let { scopeItem ->
+                item("scope_${scopeItem.badgeLabel}") {
+                    FilterChip(
+                        selected = true,
+                        onClick = { vm.setScope(null) },
+                        label = { Text("${scopeItem.badgeLabel} ✕") },
+                    )
+                }
+            }
             items(PhotoFilter.entries) { f ->
                 FilterChip(
                     selected = f in selected,

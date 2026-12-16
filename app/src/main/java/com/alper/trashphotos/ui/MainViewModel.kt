@@ -16,6 +16,7 @@ import com.alper.trashphotos.data.FilterQuery
 import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.data.PhotoFilter
 import com.alper.trashphotos.data.StatsStore
+import com.alper.trashphotos.data.SwipeScope
 import com.alper.trashphotos.gallery.GallerySync
 import com.alper.trashphotos.scan.DupGroup
 import com.alper.trashphotos.scan.DuplicatesEngine
@@ -52,10 +53,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val trashedPhotos = dao.trashedPhotos().state(emptyList())
     val keptCount = dao.keptCount().state(0)
     val totalGalleryBytes = dao.totalGalleryBytes().state(0L)
+    val monthBuckets = dao.monthBuckets().state(emptyList())
+    val folderBuckets = dao.folderBuckets().state(emptyList())
     val quickScanned = dao.scannedCount(1).state(0)
     val mlScanned = dao.scannedCount(2).state(0)
 
-    // ---------- Ayarlar & Filtreler ----------
+    // ---------- Ayarlar, Kapsam & Filtreler ----------
 
     val thresholds = MutableStateFlow(ScanSettings.thresholds(app))
 
@@ -66,6 +69,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val randomSeed = System.currentTimeMillis() % 1_000_003
     val filters = MutableStateFlow<Set<PhotoFilter>>(emptySet())
+    val scope = MutableStateFlow<SwipeScope?>(null)
+
+    fun setScope(s: SwipeScope?) {
+        scope.value = s
+    }
+
+    fun openMonth(yearMonth: String) {
+        val (start, end) = monthRangeMs(yearMonth)
+        scope.value = SwipeScope.Month(yearMonth, formatYearMonth(yearMonth), start, end)
+    }
+
+    fun openFolder(relativePath: String) {
+        val label = folderName(relativePath).ifEmpty { "Kök dizin" }
+        scope.value = SwipeScope.Folder(relativePath, label)
+    }
 
     fun toggleFilter(f: PhotoFilter) {
         filters.value = filters.value.let { if (f in it) it - f else it + f }
@@ -76,16 +94,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val deck = combine(filters, thresholds) { f, t -> f to t }
-        .flatMapLatest { (f, t) ->
-            dao.deckRaw(FilterQuery.deck(f, DECK_SIZE, randomSeed, System.currentTimeMillis(), t))
+    val deck = combine(filters, thresholds, scope) { f, t, s -> Triple(f, t, s) }
+        .flatMapLatest { (f, t, s) ->
+            dao.deckRaw(FilterQuery.deck(f, DECK_SIZE, randomSeed, System.currentTimeMillis(), t, s))
         }
         .state(emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val filteredCount = combine(filters, thresholds) { f, t -> f to t }
-        .flatMapLatest { (f, t) ->
-            dao.countRaw(FilterQuery.count(f, System.currentTimeMillis(), t))
+    val filteredCount = combine(filters, thresholds, scope) { f, t, s -> Triple(f, t, s) }
+        .flatMapLatest { (f, t, s) ->
+            dao.countRaw(FilterQuery.count(f, System.currentTimeMillis(), t, s))
         }
         .state(0)
 
@@ -103,16 +121,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun resolveDupGroup(group: DupGroup, keeperIds: Set<Long>) {
         val keep = group.photos.filter { it.mediaId in keeperIds }.map { it.mediaId }
         val trash = group.photos.filter { it.mediaId !in keeperIds }.map { it.mediaId }
+        val now = System.currentTimeMillis()
         viewModelScope.launch {
-            if (keep.isNotEmpty()) dao.markReviewedBatch(keep)
-            if (trash.isNotEmpty()) dao.markQueuedBatch(trash, System.currentTimeMillis())
+            if (keep.isNotEmpty()) dao.markReviewedBatch(keep, now)
+            if (trash.isNotEmpty()) dao.markQueuedBatch(trash, now)
         }
     }
 
     fun keepAllInGroup(group: DupGroup) {
         val ids = group.photos.map { it.mediaId }
+        val now = System.currentTimeMillis()
         viewModelScope.launch {
-            if (ids.isNotEmpty()) dao.markReviewedBatch(ids)
+            if (ids.isNotEmpty()) dao.markReviewedBatch(ids, now)
+        }
+    }
+
+    fun resetRecentKept(onDone: (Int) -> Unit) {
+        viewModelScope.launch {
+            val count = dao.resetKeptSince(System.currentTimeMillis() - 3_600_000L)
+            onDone(count)
+        }
+    }
+
+    fun resetAllKept(onDone: (Int) -> Unit) {
+        viewModelScope.launch {
+            val count = dao.resetAllKept()
+            undoStack.clear()
+            canUndo = false
+            onDone(count)
         }
     }
 
@@ -181,14 +217,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun swipeRight(photo: PhotoEntity) {
         push(UndoEntry(photo.mediaId, trashed = false))
-        viewModelScope.launch { dao.setReviewed(photo.mediaId, true) }
+        viewModelScope.launch { dao.setReviewed(photo.mediaId, true, System.currentTimeMillis()) }
     }
 
     fun undo() {
         val e = undoStack.removeLastOrNull() ?: return
         canUndo = undoStack.isNotEmpty()
         viewModelScope.launch {
-            if (e.trashed) dao.setQueued(e.mediaId, false, null) else dao.setReviewed(e.mediaId, false)
+            if (e.trashed) dao.setQueued(e.mediaId, false, null) else dao.setReviewed(e.mediaId, false, null)
         }
     }
 
@@ -267,7 +303,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val entities = dao.getByIds(ids)
             statsStore.recordRestored(entities)
-            dao.markRestored(ids)
+            dao.markRestored(ids, System.currentTimeMillis())
         }
     }
 

@@ -26,6 +26,7 @@ data class MlResult(
     val foodScore: Float,
     val labels: String?,
     val hasBarcode: Boolean,
+    val textSnippet: String?,
 )
 
 private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
@@ -56,13 +57,19 @@ class MlAnalyzer(private val context: Context) : Closeable {
 
     suspend fun analyze(uri: Uri): MlResult {
         val (bmp, rotation) = decodeDownscaled(uri, MAX_DIM)
-            ?: return MlResult(0, 0, 0f, null, false)
+            ?: return MlResult(0, 0, 0f, null, false, null)
 
         return try {
             val image = InputImage.fromBitmap(bmp, rotation)
 
             val text = runCatching { textRecognizer.process(image).awaitResult() }.getOrNull()
-            val charCount = text?.text?.count { !it.isWhitespace() } ?: 0
+            val rawText = text?.text.orEmpty()
+            val charCount = rawText.count { !it.isWhitespace() }
+            val textSnippet = if (charCount >= 10) {
+                rawText.replace(Regex("\\s+"), " ").trim().take(100).ifEmpty { null }
+            } else {
+                null
+            }
 
             val faces = runCatching { faceDetector.process(image).awaitResult() }.getOrNull()
             val faceCount = faces?.size ?: 0
@@ -86,6 +93,7 @@ class MlAnalyzer(private val context: Context) : Closeable {
                 foodScore = foodScore,
                 labels = labels,
                 hasBarcode = hasBarcode,
+                textSnippet = textSnippet,
             )
         } finally {
             bmp.recycle()
@@ -152,3 +160,4 @@ class MlAnalyzer(private val context: Context) : Closeable {
         )
     }
 }
+

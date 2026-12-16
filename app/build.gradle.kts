@@ -22,7 +22,7 @@ android {
         versionName = "1.0.$ciVersionCode"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += "arm64-v8a"
         }
     }
 

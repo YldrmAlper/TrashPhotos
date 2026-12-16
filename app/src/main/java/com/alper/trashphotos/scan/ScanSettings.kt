@@ -13,6 +13,7 @@ enum class StopReason(val label: String) {
 data class FilterThresholds(
     val timeLimitMinutes: Int = 20,
     val textMinChars: Int = 25,
+    val docMinChars: Int = 120,
     val foodMinScore: Float = 0.60f,
     val blurMax: Float = 40f,
     val lowResMax: Int = 600,
@@ -33,6 +34,7 @@ object ScanSettings {
         return FilterThresholds(
             timeLimitMinutes = p.getInt("limit_min", 20),
             textMinChars = p.getInt("text_min_chars", 25),
+            docMinChars = p.getInt("doc_min_chars", 120),
             foodMinScore = p.getFloat("food_min_score", 0.60f),
             blurMax = p.getFloat("blur_max", 40f),
             lowResMax = p.getInt("low_res_max", 600),
@@ -45,6 +47,7 @@ object ScanSettings {
         prefs(c).edit()
             .putInt("limit_min", t.timeLimitMinutes)
             .putInt("text_min_chars", t.textMinChars)
+            .putInt("doc_min_chars", t.docMinChars)
             .putFloat("food_min_score", t.foodMinScore)
             .putFloat("blur_max", t.blurMax)
             .putInt("low_res_max", t.lowResMax)

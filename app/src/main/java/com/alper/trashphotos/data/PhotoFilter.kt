@@ -10,6 +10,7 @@ import com.alper.trashphotos.scan.FilterThresholds
  */
 enum class PhotoFilter(val label: String, val needsMl: Boolean = false) {
     TEXT("📝 Yazılı", needsMl = true),
+    DOCUMENT("🧾 Belge/Afiş", needsMl = true),
     NO_FACE("🙈 Yüzsüz", needsMl = true),
     FOOD("🍔 Yemek", needsMl = true),
     QR("🔳 QR/Barkod", needsMl = true),
@@ -25,19 +26,50 @@ enum class PhotoFilter(val label: String, val needsMl: Boolean = false) {
     RANDOM("🎲 Karışık");
 }
 
+sealed interface SwipeScope {
+    val badgeLabel: String
+
+    data class Month(
+        val yearMonth: String,
+        override val badgeLabel: String,
+        val startMs: Long,
+        val endExclusiveMs: Long,
+    ) : SwipeScope
+
+    data class Folder(
+        val relativePath: String,
+        override val badgeLabel: String,
+    ) : SwipeScope
+}
+
 object FilterQuery {
 
     private const val BASE = "trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0"
 
-    private fun where(
+    private fun buildWhere(
         filters: Set<PhotoFilter>,
         thresholds: FilterThresholds,
+        scope: SwipeScope?,
         now: Long,
-    ): String {
+    ): Pair<String, Array<Any>> {
         val parts = mutableListOf(BASE)
+        val args = mutableListOf<Any>()
+
+        when (scope) {
+            is SwipeScope.Month -> {
+                parts += "dateTaken >= ${scope.startMs} AND dateTaken < ${scope.endExclusiveMs}"
+            }
+            is SwipeScope.Folder -> {
+                parts += "relativePath = ?"
+                args += scope.relativePath
+            }
+            null -> Unit
+        }
+
         for (f in filters) {
             when (f) {
                 PhotoFilter.TEXT -> parts += "charCount >= ${thresholds.textMinChars}"
+                PhotoFilter.DOCUMENT -> parts += "charCount >= ${thresholds.docMinChars}"
                 PhotoFilter.NO_FACE -> parts += "faceCount = 0"
                 PhotoFilter.FOOD -> parts += "foodScore >= ${thresholds.foodMinScore}"
                 PhotoFilter.QR -> parts += "hasBarcode = 1"
@@ -52,10 +84,10 @@ object FilterQuery {
                     "(width < ${thresholds.lowResMax} OR height < ${thresholds.lowResMax}))"
                 PhotoFilter.OLD_WHATSAPP -> parts += "(relativePath LIKE '%WhatsApp%' AND dateTaken < " +
                     "${now - thresholds.oldWhatsappDays.toLong() * 86_400_000L})"
-                PhotoFilter.BIG, PhotoFilter.RANDOM -> Unit // sadece sıralama
+                PhotoFilter.BIG, PhotoFilter.RANDOM -> Unit
             }
         }
-        return parts.joinToString(" AND ")
+        return parts.joinToString(" AND ") to args.toTypedArray()
     }
 
     private fun order(filters: Set<PhotoFilter>, seed: Long): String = when {
@@ -70,15 +102,22 @@ object FilterQuery {
         seed: Long,
         now: Long,
         thresholds: FilterThresholds = FilterThresholds(),
-    ): SupportSQLiteQuery =
-        SimpleSQLiteQuery(
-            "SELECT * FROM photos WHERE ${where(filters, thresholds, now)} ORDER BY ${order(filters, seed)} LIMIT $limit",
+        scope: SwipeScope? = null,
+    ): SupportSQLiteQuery {
+        val (whereSql, args) = buildWhere(filters, thresholds, scope, now)
+        return SimpleSQLiteQuery(
+            "SELECT * FROM photos WHERE $whereSql ORDER BY ${order(filters, seed)} LIMIT $limit",
+            args,
         )
+    }
 
     fun count(
         filters: Set<PhotoFilter>,
         now: Long,
         thresholds: FilterThresholds = FilterThresholds(),
-    ): SupportSQLiteQuery =
-        SimpleSQLiteQuery("SELECT COUNT(*) FROM photos WHERE ${where(filters, thresholds, now)}")
+        scope: SwipeScope? = null,
+    ): SupportSQLiteQuery {
+        val (whereSql, args) = buildWhere(filters, thresholds, scope, now)
+        return SimpleSQLiteQuery("SELECT COUNT(*) FROM photos WHERE $whereSql", args)
+    }
 }

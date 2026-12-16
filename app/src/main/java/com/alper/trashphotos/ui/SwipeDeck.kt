@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -42,11 +43,15 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -83,6 +88,7 @@ fun SwipeDeck(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     // Sonraki kartları önceden yükle
@@ -93,6 +99,7 @@ fun SwipeDeck(
     val top = photos.firstOrNull()
     val offset = remember(top?.mediaId) { Animatable(0f) }
     var animating by remember(top?.mediaId) { mutableStateOf(false) }
+    var crossedThreshold by remember(top?.mediaId) { mutableStateOf(false) }
 
     Column(modifier) {
         BoxWithConstraints(
@@ -107,6 +114,7 @@ fun SwipeDeck(
             fun fling(toRight: Boolean, photo: PhotoEntity) {
                 if (animating) return
                 animating = true
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 scope.launch {
                     offset.animateTo(if (toRight) widthPx * 1.6f else -widthPx * 1.6f, tween(180))
                     if (toRight) onKeep(photo) else onTrash(photo)
@@ -158,7 +166,13 @@ fun SwipeDeck(
                                         if (!animating) {
                                             change.consume()
                                             tracker.addPosition(change.uptimeMillis, change.position)
-                                            scope.launch { offset.snapTo(offset.value + amount) }
+                                            val nextOffset = offset.value + amount
+                                            val nowCrossed = abs(nextOffset) >= threshold
+                                            if (nowCrossed && !crossedThreshold) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            crossedThreshold = nowCrossed
+                                            scope.launch { offset.snapTo(nextOffset) }
                                         }
                                     },
                                 )
@@ -177,7 +191,7 @@ fun SwipeDeck(
             }
         }
 
-        // Butonlar
+        // Butonlar (tek el erişimi: Sil, Geri al, Paylaş, Kalsın)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -186,24 +200,49 @@ fun SwipeDeck(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FilledIconButton(
-                onClick = { top?.let { if (!animating) { animating = true; scope.launch { offset.animateTo(-2000f, tween(180)); onTrash(it) } } } },
+                onClick = {
+                    top?.let {
+                        if (!animating) {
+                            animating = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            scope.launch { offset.animateTo(-2000f, tween(180)); onTrash(it) }
+                        }
+                    }
+                },
                 enabled = top != null,
-                modifier = Modifier.size(68.dp),
+                modifier = Modifier.size(66.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = TrashRed, contentColor = Color.White),
-            ) { Icon(Icons.Filled.Close, "Sil", Modifier.size(34.dp)) }
+            ) { Icon(Icons.Filled.Close, "Sil", Modifier.size(32.dp)) }
 
             FilledTonalIconButton(
-                onClick = onUndo,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onUndo()
+                },
                 enabled = canUndo,
-                modifier = Modifier.size(52.dp),
+                modifier = Modifier.size(50.dp),
             ) { Icon(Icons.Filled.Refresh, "Geri al") }
 
-            FilledIconButton(
-                onClick = { top?.let { if (!animating) { animating = true; scope.launch { offset.animateTo(2000f, tween(180)); onKeep(it) } } } },
+            FilledTonalIconButton(
+                onClick = { top?.let { sharePhoto(context, it.mediaId) } },
                 enabled = top != null,
-                modifier = Modifier.size(68.dp),
+                modifier = Modifier.size(50.dp),
+            ) { Icon(Icons.Filled.Share, "Paylaş") }
+
+            FilledIconButton(
+                onClick = {
+                    top?.let {
+                        if (!animating) {
+                            animating = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            scope.launch { offset.animateTo(2000f, tween(180)); onKeep(it) }
+                        }
+                    }
+                },
+                enabled = top != null,
+                modifier = Modifier.size(66.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = KeepGreen, contentColor = Color.White),
-            ) { Icon(Icons.Filled.Favorite, "Kalsın", Modifier.size(30.dp)) }
+            ) { Icon(Icons.Filled.Favorite, "Kalsın", Modifier.size(28.dp)) }
         }
     }
 }
@@ -270,6 +309,17 @@ fun PhotoCard(photo: PhotoEntity, modifier: Modifier = Modifier) {
                     color = Color.White.copy(alpha = 0.9f),
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            if (!photo.textSnippet.isNullOrBlank()) {
+                Text(
+                    "“${photo.textSnippet}”",
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 12.sp,
+                    fontStyle = FontStyle.Italic,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }

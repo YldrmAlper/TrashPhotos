@@ -1,6 +1,12 @@
 package com.alper.trashphotos.ui
 
+import android.content.Context
+import android.content.Intent
+import com.alper.trashphotos.gallery.GallerySync
 import java.text.SimpleDateFormat
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
@@ -28,7 +34,31 @@ fun formatDuration(ms: Long): String {
     }
 }
 
+/** "2025-11" -> "Kasım 2025" */
+fun formatYearMonth(ym: String): String = runCatching {
+    val parsed = YearMonth.parse(ym)
+    val text = parsed.format(DateTimeFormatter.ofPattern("MMMM yyyy", trLocale))
+    text.replaceFirstChar { if (it.isLowerCase()) it.titlecase(trLocale) else it.toString() }
+}.getOrDefault(ym)
+
+fun monthRangeMs(ym: String): Pair<Long, Long> {
+    val parsed = YearMonth.parse(ym)
+    val zone = ZoneId.systemDefault()
+    val start = parsed.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val end = parsed.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return start to end
+}
+
+fun sharePhoto(context: Context, mediaId: Long) {
+    val uri = GallerySync.uriOf(mediaId)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/*"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, "Fotoğrafı paylaş"))
+}
+
 /** "Pictures/WhatsApp/Media/WhatsApp Images/" -> "WhatsApp Images" */
 fun folderName(relativePath: String): String =
     relativePath.trimEnd('/').substringAfterLast('/').ifEmpty { relativePath }
-

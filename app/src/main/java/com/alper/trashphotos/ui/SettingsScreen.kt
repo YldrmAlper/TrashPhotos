@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -20,9 +21,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -34,6 +39,9 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val t by vm.thresholds.collectAsStateWithLifecycle()
+    val keptCount by vm.keptCount.collectAsStateWithLifecycle()
+    var confirmResetAll by remember { mutableStateOf(false) }
+    var resetMessage by remember { mutableStateOf<String?>(null) }
 
     Column(modifier.fillMaxSize()) {
         TopAppBar(
@@ -75,6 +83,16 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = M
                 range = 10f..120f,
                 steps = 21,
                 onChange = { vm.updateThresholds(t.copy(textMinChars = (it / 5f).roundToInt() * 5)) },
+            )
+
+            ThresholdCard(
+                title = "Belge / afiş eşiği",
+                valueLabel = "${t.docMinChars} karakter",
+                hint = "Yoğun yazılı etkinlik afişleri, fişler ve belgeler için en az karakter sayısı.",
+                value = t.docMinChars.toFloat(),
+                range = 60f..300f,
+                steps = 11,
+                onChange = { vm.updateThresholds(t.copy(docMinChars = (it / 20f).roundToInt() * 20)) },
             )
 
             ThresholdCard(
@@ -133,7 +151,60 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = M
             ) {
                 Text("Varsayılanlara sıfırla")
             }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("İnceleme geçmişi ('Kalsın' işaretleri)", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Yanlışlıkla veya hızlıca 'Kalsın' dediklerin tekrar destede görünsün mü?",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            vm.resetRecentKept { count ->
+                                resetMessage = if (count == 0) "Son 1 saatte 'Kalsın' işaretlenen yok."
+                                else "Son 1 saatteki %,d fotoğraf tekrar incelemeye açıldı.".format(count)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Son 1 saatte 'Kalsın' denilenleri geri aç")
+                    }
+                    OutlinedButton(
+                        onClick = { confirmResetAll = true },
+                        enabled = keptCount > 0,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Tüm 'Kalsın' işaretlerini sıfırla (%,d foto)".format(keptCount))
+                    }
+                    resetMessage?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
         }
+    }
+
+    if (confirmResetAll) {
+        AlertDialog(
+            onDismissRequest = { confirmResetAll = false },
+            title = { Text("Tüm 'Kalsın' işaretleri sıfırlansın mı?") },
+            text = { Text("%,d fotoğraf tekrar kaydırma destesinde görünmeye başlayacak. Çöp kuyruğu ve istatistikler etkilenmez.".format(keptCount)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmResetAll = false
+                        vm.resetAllKept { count ->
+                            resetMessage = "%,d fotoğraf tekrar incelemeye açıldı.".format(count)
+                        }
+                    },
+                ) { Text("Sıfırla") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmResetAll = false }) { Text("Vazgeç") }
+            },
+        )
     }
 }
 
@@ -164,3 +235,4 @@ private fun ThresholdCard(
         }
     }
 }
+

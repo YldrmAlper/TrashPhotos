@@ -25,7 +25,7 @@ abstract class PhotoDao {
            relativePath = :path, displayName = :name,
            scanStage = 0, dHash = NULL, blurVar = NULL, brightness = NULL, colorStd = NULL,
            hasCameraExif = NULL, charCount = NULL, faceCount = NULL, foodScore = NULL,
-           labels = NULL, hasBarcode = NULL
+           labels = NULL, hasBarcode = NULL, textSnippet = NULL
            WHERE mediaId = :id"""
     )
     abstract suspend fun resetModified(
@@ -36,8 +36,8 @@ abstract class PhotoDao {
     abstract suspend fun deleteIds(ids: List<Long>)
 
     /** Uygulama dışından çöpten geri alınanlar: tekrar karşına çıkmasın diye reviewed. */
-    @Query("UPDATE photos SET trashedAt = NULL, isReviewed = 1 WHERE mediaId IN (:ids)")
-    abstract suspend fun markRestored(ids: List<Long>)
+    @Query("UPDATE photos SET trashedAt = NULL, isReviewed = 1, reviewedAt = :time WHERE mediaId IN (:ids)")
+    abstract suspend fun markRestored(ids: List<Long>, time: Long)
 
     @Transaction
     open suspend fun applySync(
@@ -51,7 +51,8 @@ abstract class PhotoDao {
             resetModified(it.mediaId, it.dateModified, it.sizeBytes, it.width, it.height, it.relativePath, it.displayName)
         }
         deletes.chunked(500).forEach { deleteIds(it) }
-        restored.chunked(500).forEach { markRestored(it) }
+        val now = System.currentTimeMillis()
+        restored.chunked(500).forEach { markRestored(it, now) }
     }
 
     // ---------- Sayılar ----------
@@ -77,8 +78,8 @@ abstract class PhotoDao {
     )
     abstract fun deck(limit: Int): Flow<List<PhotoEntity>>
 
-    @Query("UPDATE photos SET isReviewed = :value WHERE mediaId = :id")
-    abstract suspend fun setReviewed(id: Long, value: Boolean)
+    @Query("UPDATE photos SET isReviewed = :value, reviewedAt = :time WHERE mediaId = :id")
+    abstract suspend fun setReviewed(id: Long, value: Boolean, time: Long?)
 
     @Query("UPDATE photos SET inTrashQueue = :value, queuedAt = :time WHERE mediaId = :id")
     abstract suspend fun setQueued(id: Long, value: Boolean, time: Long?)
@@ -116,10 +117,17 @@ abstract class PhotoDao {
 
     @Query(
         """UPDATE photos SET scanStage = 2, charCount = :charCount, faceCount = :faceCount,
-           foodScore = :foodScore, labels = :labels, hasBarcode = :hasBarcode WHERE mediaId = :id"""
+           foodScore = :foodScore, labels = :labels, hasBarcode = :hasBarcode, textSnippet = :textSnippet
+           WHERE mediaId = :id"""
     )
     abstract suspend fun updateMl(
-        id: Long, charCount: Int, faceCount: Int, foodScore: Float, labels: String?, hasBarcode: Boolean,
+        id: Long,
+        charCount: Int,
+        faceCount: Int,
+        foodScore: Float,
+        labels: String?,
+        hasBarcode: Boolean,
+        textSnippet: String?,
     )
 
     // ---------- Benzerler ----------
@@ -132,8 +140,8 @@ abstract class PhotoDao {
     )
     abstract fun dupCandidates(): Flow<List<DupCandidate>>
 
-    @Query("UPDATE photos SET isReviewed = 1 WHERE mediaId IN (:ids)")
-    abstract suspend fun markReviewedBatch(ids: List<Long>)
+    @Query("UPDATE photos SET isReviewed = 1, reviewedAt = :time WHERE mediaId IN (:ids)")
+    abstract suspend fun markReviewedBatch(ids: List<Long>, time: Long)
 
     @Query("UPDATE photos SET inTrashQueue = 1, queuedAt = :time WHERE mediaId IN (:ids)")
     abstract suspend fun markQueuedBatch(ids: List<Long>, time: Long)
@@ -154,6 +162,38 @@ abstract class PhotoDao {
 
     @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM photos WHERE trashedAt IS NULL")
     abstract fun totalGalleryBytes(): Flow<Long>
+
+    // ---------- İnceleme sıfırlama & Ay/Klasör ----------
+
+    @Query("UPDATE photos SET isReviewed = 0, reviewedAt = NULL WHERE isReviewed = 1 AND trashedAt IS NULL AND reviewedAt >= :since")
+    abstract suspend fun resetKeptSince(since: Long): Int
+
+    @Query("UPDATE photos SET isReviewed = 0, reviewedAt = NULL WHERE isReviewed = 1 AND trashedAt IS NULL")
+    abstract suspend fun resetAllKept(): Int
+
+    @Query(
+        """SELECT strftime('%Y-%m', dateTaken / 1000, 'unixepoch', 'localtime') AS yearMonth,
+                  COUNT(*) AS total,
+                  SUM(CASE WHEN isReviewed = 1 OR inTrashQueue = 1 THEN 1 ELSE 0 END) AS cleaned,
+                  COALESCE(SUM(CASE WHEN isReviewed = 0 AND inTrashQueue = 0 THEN sizeBytes ELSE 0 END), 0) AS pendingBytes
+           FROM photos
+           WHERE trashedAt IS NULL AND dateTaken > 0
+           GROUP BY yearMonth
+           ORDER BY yearMonth DESC"""
+    )
+    abstract fun monthBuckets(): Flow<List<MonthBucket>>
+
+    @Query(
+        """SELECT relativePath,
+                  COUNT(*) AS total,
+                  SUM(CASE WHEN isReviewed = 1 OR inTrashQueue = 1 THEN 1 ELSE 0 END) AS cleaned,
+                  COALESCE(SUM(CASE WHEN isReviewed = 0 AND inTrashQueue = 0 THEN sizeBytes ELSE 0 END), 0) AS pendingBytes
+           FROM photos
+           WHERE trashedAt IS NULL
+           GROUP BY relativePath
+           ORDER BY (COUNT(*) - SUM(CASE WHEN isReviewed = 1 OR inTrashQueue = 1 THEN 1 ELSE 0 END)) DESC"""
+    )
+    abstract fun folderBuckets(): Flow<List<FolderBucket>>
 
     @Query("SELECT * FROM photos WHERE inTrashQueue = 1 ORDER BY queuedAt DESC")
     abstract fun queue(): Flow<List<PhotoEntity>>

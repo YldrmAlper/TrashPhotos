@@ -33,7 +33,7 @@ import com.alper.trashphotos.gallery.MediaAccess
 import com.alper.trashphotos.gallery.Permissions
 import kotlinx.coroutines.delay
 
-private enum class Screen { HOME, SWIPE, DUPLICATES, TRASH, STATS, SETTINGS }
+private enum class Screen { HOME, SWIPE, BUCKETS, DUPLICATES, TRASH, STATS, SETTINGS }
 
 @Composable
 fun TrashPhotosApp(vm: MainViewModel) {
@@ -92,14 +92,22 @@ fun TrashPhotosApp(vm: MainViewModel) {
                 vm = vm,
                 access = access,
                 onStartSwipe = { filter ->
-                    if (filter != null) vm.selectSingleFilter(filter)
+                    vm.setScope(null)
+                    vm.selectSingleFilter(filter)
                     screen = Screen.SWIPE
                 },
+                onOpenBuckets = { screen = Screen.BUCKETS },
                 onOpenDuplicates = { screen = Screen.DUPLICATES },
                 onOpenTrash = { screen = Screen.TRASH },
                 onOpenStats = { screen = Screen.STATS },
                 onOpenSettings = { screen = Screen.SETTINGS },
                 onFixAccess = { permLauncher.launch(Permissions.required()) },
+                modifier = m,
+            )
+            Screen.BUCKETS -> BucketsScreen(
+                vm = vm,
+                onBack = { screen = Screen.HOME },
+                onOpenSwipe = { screen = Screen.SWIPE },
                 modifier = m,
             )
             Screen.SWIPE -> SwipeScreen(

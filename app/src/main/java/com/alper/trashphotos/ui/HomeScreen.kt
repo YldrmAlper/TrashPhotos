@@ -58,6 +58,7 @@ fun HomeScreen(
     vm: MainViewModel,
     access: MediaAccess,
     onStartSwipe: (PhotoFilter?) -> Unit,
+    onOpenBuckets: () -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenStats: () -> Unit,
@@ -123,6 +124,7 @@ fun HomeScreen(
                 items(
                     listOf(
                         PhotoFilter.TEXT,
+                        PhotoFilter.DOCUMENT,
                         PhotoFilter.NO_FACE,
                         PhotoFilter.FOOD,
                         PhotoFilter.WHATSAPP,
@@ -152,6 +154,16 @@ fun HomeScreen(
             Icon(Icons.Filled.PlayArrow, null)
             Spacer(Modifier.size(8.dp))
             Text("Kaydırmaya başla")
+        }
+
+        OutlinedButton(
+            onClick = onOpenBuckets,
+            enabled = total > 0,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+        ) {
+            Text("Ay & Klasörlere göre temizle")
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
