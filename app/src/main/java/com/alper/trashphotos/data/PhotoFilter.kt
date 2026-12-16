@@ -2,10 +2,11 @@ package com.alper.trashphotos.data
 
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
+import com.alper.trashphotos.scan.FilterThresholds
 
 /**
  * Kaydırma ekranındaki filtre çipleri. Birden fazla seçilirse AND ile birleşir.
- * Eşikler şimdilik sabit; ham değerler DB'de olduğu için ileride ayarlardan değiştirilebilir.
+ * Eşikler Ayarlar'dan dinamik olarak değiştirilebilir.
  */
 enum class PhotoFilter(val label: String, val needsMl: Boolean = false) {
     TEXT("📝 Yazılı", needsMl = true),
@@ -16,45 +17,41 @@ enum class PhotoFilter(val label: String, val needsMl: Boolean = false) {
     TELEGRAM("✈️ Telegram"),
     DOWNLOAD("⬇️ İndirilenler"),
     SCREENSHOT("📱 Ekran görüntüsü"),
+    NO_EXIF("📤 Kamera dışı"),
     BAD_SHOT("🌫️ Kötü çekim"),
     LOW_RES("🖼️ Düşük çözünürlük"),
     OLD_WHATSAPP("🕰️ Eski WhatsApp"),
     BIG("💾 Büyük dosyalar"),
     RANDOM("🎲 Karışık");
-
-    companion object {
-        const val TEXT_MIN_CHARS = 25
-        const val FOOD_MIN_SCORE = 0.6f
-        const val BLUR_MAX = 40f
-        const val DARK_MAX = 22f
-        const val BRIGHT_MIN = 240f
-        const val FLAT_STD_MAX = 10f
-        const val LOW_RES_MAX = 600
-        const val OLD_DAYS = 180L
-    }
 }
 
 object FilterQuery {
 
     private const val BASE = "trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0"
 
-    private fun where(filters: Set<PhotoFilter>, now: Long): String {
+    private fun where(
+        filters: Set<PhotoFilter>,
+        thresholds: FilterThresholds,
+        now: Long,
+    ): String {
         val parts = mutableListOf(BASE)
         for (f in filters) {
             when (f) {
-                PhotoFilter.TEXT -> parts += "charCount >= ${PhotoFilter.TEXT_MIN_CHARS}"
+                PhotoFilter.TEXT -> parts += "charCount >= ${thresholds.textMinChars}"
                 PhotoFilter.NO_FACE -> parts += "faceCount = 0"
-                PhotoFilter.FOOD -> parts += "foodScore >= ${PhotoFilter.FOOD_MIN_SCORE}"
+                PhotoFilter.FOOD -> parts += "foodScore >= ${thresholds.foodMinScore}"
                 PhotoFilter.QR -> parts += "hasBarcode = 1"
                 PhotoFilter.WHATSAPP -> parts += "relativePath LIKE '%WhatsApp%'"
                 PhotoFilter.TELEGRAM -> parts += "relativePath LIKE '%Telegram%'"
                 PhotoFilter.DOWNLOAD -> parts += "relativePath LIKE 'Download/%'"
                 PhotoFilter.SCREENSHOT -> parts += "relativePath LIKE '%Screenshot%'"
-                PhotoFilter.BAD_SHOT -> parts += "(blurVar < ${PhotoFilter.BLUR_MAX} OR brightness < ${PhotoFilter.DARK_MAX} " +
-                    "OR brightness > ${PhotoFilter.BRIGHT_MIN} OR colorStd < ${PhotoFilter.FLAT_STD_MAX})"
-                PhotoFilter.LOW_RES -> parts += "(width > 0 AND height > 0 AND (width < ${PhotoFilter.LOW_RES_MAX} OR height < ${PhotoFilter.LOW_RES_MAX}))"
+                PhotoFilter.NO_EXIF -> parts += "hasCameraExif = 0"
+                PhotoFilter.BAD_SHOT -> parts += "(scanStage >= 1 AND (blurVar < ${thresholds.blurMax} " +
+                    "OR brightness < 22.0 OR brightness > 240.0 OR colorStd < 10.0))"
+                PhotoFilter.LOW_RES -> parts += "(width > 0 AND height > 0 AND " +
+                    "(width < ${thresholds.lowResMax} OR height < ${thresholds.lowResMax}))"
                 PhotoFilter.OLD_WHATSAPP -> parts += "(relativePath LIKE '%WhatsApp%' AND dateTaken < " +
-                    "${now - PhotoFilter.OLD_DAYS * 86_400_000L})"
+                    "${now - thresholds.oldWhatsappDays.toLong() * 86_400_000L})"
                 PhotoFilter.BIG, PhotoFilter.RANDOM -> Unit // sadece sıralama
             }
         }
@@ -67,10 +64,21 @@ object FilterQuery {
         else -> "dateTaken DESC"
     }
 
-    fun deck(filters: Set<PhotoFilter>, limit: Int, seed: Long, now: Long): SupportSQLiteQuery =
-        SimpleSQLiteQuery("SELECT * FROM photos WHERE ${where(filters, now)} ORDER BY ${order(filters, seed)} LIMIT $limit")
+    fun deck(
+        filters: Set<PhotoFilter>,
+        limit: Int,
+        seed: Long,
+        now: Long,
+        thresholds: FilterThresholds = FilterThresholds(),
+    ): SupportSQLiteQuery =
+        SimpleSQLiteQuery(
+            "SELECT * FROM photos WHERE ${where(filters, thresholds, now)} ORDER BY ${order(filters, seed)} LIMIT $limit",
+        )
 
-    fun count(filters: Set<PhotoFilter>, now: Long): SupportSQLiteQuery =
-        SimpleSQLiteQuery("SELECT COUNT(*) FROM photos WHERE ${where(filters, now)}")
+    fun count(
+        filters: Set<PhotoFilter>,
+        now: Long,
+        thresholds: FilterThresholds = FilterThresholds(),
+    ): SupportSQLiteQuery =
+        SimpleSQLiteQuery("SELECT COUNT(*) FROM photos WHERE ${where(filters, thresholds, now)}")
 }
-

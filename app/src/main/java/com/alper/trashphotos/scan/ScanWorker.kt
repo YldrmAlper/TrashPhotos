@@ -26,9 +26,11 @@ import com.alper.trashphotos.gallery.GallerySync
 import kotlinx.coroutines.delay
 
 /**
- * Taramayı yapan foreground worker.
- * Kurallar: süre limiti, ısı koruması, pil koruması. Her foto sonucu anında DB'ye yazılır,
- * böylece durdurulunca kaldığı yerden devam eder.
+ * İki aşamalı foreground tarama worker'ı:
+ * 1) Aşama 1 (scanStage 0 -> 1): thumbnail üzerinde dHash, blur, parlaklık, EXIF (~15 ms/foto)
+ * 2) Aşama 2 (scanStage 1 -> 2): 720px üzerinde ML Kit OCR, Yüz, Yemek, QR (~150-300 ms/foto)
+ *
+ * Kurallar: süre limiti, ısı koruması, %20 pil koruması. Her sonuç anında DB'ye yazılır.
  */
 class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
@@ -45,27 +47,59 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val limitMs = ScanSettings.timeLimitMinutes(applicationContext) * 60_000L
         setForeground(foregroundInfo("Hazırlanıyor…"))
 
-        // Önce yeni fotoları DB'ye al
         runCatching { GallerySync.sync(applicationContext, dao) }
 
-        total = dao.countAtStage(0)
-        done = 0
-
-        while (true) {
-            val batch = dao.nextAtStage(0, BATCH)
-            if (batch.isEmpty()) return finish(StopReason.FINISHED)
-
-            for (item in batch) {
-                if (isStopped) return finish(StopReason.CANCELLED)
-                if (System.currentTimeMillis() - startedAt > limitMs) return finish(StopReason.TIME_LIMIT)
-                lowBatteryReason()?.let { return finish(it) }
-                if (!waitForCoolDown(startedAt + limitMs)) return finish(StopReason.HOT)
-
-                scanQuick(item.mediaId)
-                done++
-                if (done % 25 == 0) setForeground(foregroundInfo("Hızlı tarama: $done / $total"))
+        // ---------- Aşama 1: Hızlı tarama ----------
+        val quickTotal = dao.countAtStage(0)
+        if (quickTotal > 0) {
+            total = quickTotal
+            done = 0
+            setForeground(foregroundInfo("Hızlı tarama: 0 / $quickTotal"))
+            loop@ while (true) {
+                val batch = dao.nextAtStage(0, BATCH)
+                if (batch.isEmpty()) break@loop
+                for (item in batch) {
+                    checkLimits(limitMs)?.let { return finish(it) }
+                    scanQuick(item.mediaId)
+                    done++
+                    if (done % 25 == 0) setForeground(foregroundInfo("Hızlı tarama: $done / $quickTotal"))
+                }
             }
         }
+
+        // ---------- Aşama 2: Derin ML tarama (en yeni fotodan başlar) ----------
+        val mlTotal = dao.countAtStage(1)
+        if (mlTotal > 0) {
+            total = mlTotal
+            done = 0
+            setForeground(foregroundInfo("Derin tarama (yazı/yüz/yemek): 0 / $mlTotal"))
+            MlAnalyzer(applicationContext).use { analyzer ->
+                loop@ while (true) {
+                    val batch = dao.nextAtStage(1, BATCH)
+                    if (batch.isEmpty()) break@loop
+                    for (item in batch) {
+                        checkLimits(limitMs)?.let { return finish(it) }
+                        scanMl(analyzer, item.mediaId)
+                        done++
+                        if (done % 5 == 0) {
+                            setForeground(foregroundInfo("Derin tarama (yazı/yüz/yemek): $done / $mlTotal"))
+                        }
+                    }
+                }
+            }
+        }
+
+        return finish(StopReason.FINISHED)
+    }
+
+    private suspend fun checkLimits(limitMs: Long): StopReason? {
+        if (isStopped) return StopReason.CANCELLED
+        if (System.currentTimeMillis() - startedAt > limitMs) return StopReason.TIME_LIMIT
+        lowBatteryReason()?.let { return it }
+        if (!waitForCoolDown(startedAt + limitMs)) {
+            return if (isStopped) StopReason.CANCELLED else StopReason.HOT
+        }
+        return null
     }
 
     private suspend fun scanQuick(mediaId: Long) {
@@ -75,7 +109,9 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val raw = cr.loadThumbnail(uri, Size(THUMB, THUMB), null)
             val bmp = if (raw.config == Bitmap.Config.HARDWARE) {
                 raw.copy(Bitmap.Config.ARGB_8888, false).also { raw.recycle() }
-            } else raw
+            } else {
+                raw
+            }
             val m = ImageMetrics.analyze(bmp)
             bmp.recycle()
             val exif = runCatching {
@@ -86,9 +122,19 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 }
             }.getOrNull()
             dao.updateQuick(mediaId, m.dHash, m.blurVar, m.brightness, m.colorStd, exif)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Bozuk/okunamayan dosya: tekrar denemeyelim
             dao.updateQuick(mediaId, null, null, null, null, null)
+        }
+    }
+
+    private suspend fun scanMl(analyzer: MlAnalyzer, mediaId: Long) {
+        val uri = GallerySync.uriOf(mediaId)
+        try {
+            val res = analyzer.analyze(uri)
+            dao.updateMl(mediaId, res.charCount, res.faceCount, res.foodScore, res.labels, res.hasBarcode)
+        } catch (_: Exception) {
+            dao.updateMl(mediaId, 0, 0, 0f, null, false)
         }
     }
 
@@ -159,4 +205,3 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
     }
 }
-

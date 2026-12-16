@@ -255,6 +255,23 @@ fun PhotoCard(photo: PhotoEntity, modifier: Modifier = Modifier) {
                 color = Color.White.copy(alpha = 0.8f),
                 fontSize = 13.sp,
             )
+            val tags = buildList {
+                if (photo.scanStage >= 2) {
+                    photo.charCount?.let { if (it > 0) add("📝 $it kr") }
+                    photo.faceCount?.let { add("👤 $it yüz") }
+                    photo.foodScore?.let { if (it >= 0.5f) add("🍔 %${(it * 100).toInt()}") }
+                    if (photo.hasBarcode == true) add("🔳 QR")
+                }
+                photo.blurVar?.let { if (it < 40f) add("🌫️ Bulanık") }
+            }
+            if (tags.isNotEmpty()) {
+                Text(
+                    tags.joinToString(" · "),
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
         }
     }
 }

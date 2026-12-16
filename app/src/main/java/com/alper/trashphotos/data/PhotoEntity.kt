@@ -57,3 +57,16 @@ data class SyncInfo(
     val trashedAt: Long?,
 )
 
+data class DupCandidate(
+    val mediaId: Long,
+    val dateTaken: Long,
+    val dateModified: Long,
+    val relativePath: String,
+    val displayName: String,
+    val width: Int,
+    val height: Int,
+    val sizeBytes: Long,
+    val dHash: Long,
+    val blurVar: Float?,
+)
+

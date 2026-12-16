@@ -16,6 +16,18 @@ fun formatBytes(bytes: Long): String = when {
 fun formatDate(ms: Long): String =
     SimpleDateFormat("d MMM yyyy, HH:mm", trLocale).format(Date(ms))
 
+fun formatDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val hours = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return when {
+        hours > 0 -> "$hours sa $mins dk"
+        mins > 0 -> "$mins dk $secs sn"
+        else -> "$secs sn"
+    }
+}
+
 /** "Pictures/WhatsApp/Media/WhatsApp Images/" -> "WhatsApp Images" */
 fun folderName(relativePath: String): String =
     relativePath.trimEnd('/').substringAfterLast('/').ifEmpty { relativePath }

@@ -114,7 +114,46 @@ abstract class PhotoDao {
     @Query("SELECT COUNT(*) FROM photos WHERE scanStage >= :stage AND trashedAt IS NULL")
     abstract fun scannedCount(stage: Int): Flow<Int>
 
-    // ---------- Çöp kuyruğu ----------
+    @Query(
+        """UPDATE photos SET scanStage = 2, charCount = :charCount, faceCount = :faceCount,
+           foodScore = :foodScore, labels = :labels, hasBarcode = :hasBarcode WHERE mediaId = :id"""
+    )
+    abstract suspend fun updateMl(
+        id: Long, charCount: Int, faceCount: Int, foodScore: Float, labels: String?, hasBarcode: Boolean,
+    )
+
+    // ---------- Benzerler ----------
+
+    @Query(
+        """SELECT mediaId, dateTaken, dateModified, relativePath, displayName, width, height, sizeBytes, dHash, blurVar
+           FROM photos
+           WHERE trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0 AND dHash IS NOT NULL
+           ORDER BY dateTaken DESC"""
+    )
+    abstract fun dupCandidates(): Flow<List<DupCandidate>>
+
+    @Query("UPDATE photos SET isReviewed = 1 WHERE mediaId IN (:ids)")
+    abstract suspend fun markReviewedBatch(ids: List<Long>)
+
+    @Query("UPDATE photos SET inTrashQueue = 1, queuedAt = :time WHERE mediaId IN (:ids)")
+    abstract suspend fun markQueuedBatch(ids: List<Long>, time: Long)
+
+    // ---------- Çöp kuyruğu & istatistik ----------
+
+    @Query("SELECT * FROM photos WHERE mediaId IN (:ids)")
+    abstract suspend fun getByIds(ids: List<Long>): List<PhotoEntity>
+
+    @Query("SELECT * FROM photos WHERE trashedAt IS NOT NULL ORDER BY trashedAt DESC")
+    abstract fun trashedPhotos(): Flow<List<PhotoEntity>>
+
+    @Query("DELETE FROM photos WHERE trashedAt IS NOT NULL AND trashedAt < :before")
+    abstract suspend fun purgeExpiredTrash(before: Long)
+
+    @Query("SELECT COUNT(*) FROM photos WHERE isReviewed = 1 AND trashedAt IS NULL")
+    abstract fun keptCount(): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM photos WHERE trashedAt IS NULL")
+    abstract fun totalGalleryBytes(): Flow<Long>
 
     @Query("SELECT * FROM photos WHERE inTrashQueue = 1 ORDER BY queuedAt DESC")
     abstract fun queue(): Flow<List<PhotoEntity>>

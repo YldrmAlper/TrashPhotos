@@ -83,6 +83,7 @@ object GallerySync {
         if (inserts.isNotEmpty() || modified.isNotEmpty() || deletes.isNotEmpty() || restored.isNotEmpty()) {
             dao.applySync(inserts, modified, deletes, restored)
         }
+        dao.purgeExpiredTrash(System.currentTimeMillis() - 30L * 86_400_000L)
         Result(inserts.size, modified.size, deletes.size)
     }
 }

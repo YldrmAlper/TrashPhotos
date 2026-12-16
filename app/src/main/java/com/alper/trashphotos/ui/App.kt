@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,24 +31,48 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.alper.trashphotos.gallery.MediaAccess
 import com.alper.trashphotos.gallery.Permissions
+import kotlinx.coroutines.delay
 
-private enum class Screen { HOME, SWIPE, TRASH }
+private enum class Screen { HOME, SWIPE, DUPLICATES, TRASH, STATS, SETTINGS }
 
 @Composable
 fun TrashPhotosApp(vm: MainViewModel) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(Permissions.status(context)) }
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    var inForeground by remember { mutableStateOf(true) }
+    var sessionStartMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         access = Permissions.status(context)
     }
 
-    // Her ön plana gelişte izni ve galeriyi kontrol et (yeni fotolar kuyruğa girer)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         access = Permissions.status(context)
         if (access != MediaAccess.NONE) vm.sync()
+        sessionStartMs = System.currentTimeMillis()
+        inForeground = true
     }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        inForeground = false
+        val now = System.currentTimeMillis()
+        vm.statsStore.addActiveTime(now - sessionStartMs)
+        sessionStartMs = now
+    }
+
+    LaunchedEffect(inForeground) {
+        while (inForeground) {
+            delay(5_000)
+            val now = System.currentTimeMillis()
+            val delta = now - sessionStartMs
+            if (delta > 0L) {
+                vm.statsStore.addActiveTime(delta)
+                sessionStartMs = now
+            }
+        }
+    }
+
     LaunchedEffect(access) {
         if (access != MediaAccess.NONE) vm.sync()
     }
@@ -66,8 +91,14 @@ fun TrashPhotosApp(vm: MainViewModel) {
             Screen.HOME -> HomeScreen(
                 vm = vm,
                 access = access,
-                onStartSwipe = { screen = Screen.SWIPE },
+                onStartSwipe = { filter ->
+                    if (filter != null) vm.selectSingleFilter(filter)
+                    screen = Screen.SWIPE
+                },
+                onOpenDuplicates = { screen = Screen.DUPLICATES },
                 onOpenTrash = { screen = Screen.TRASH },
+                onOpenStats = { screen = Screen.STATS },
+                onOpenSettings = { screen = Screen.SETTINGS },
                 onFixAccess = { permLauncher.launch(Permissions.required()) },
                 modifier = m,
             )
@@ -77,7 +108,23 @@ fun TrashPhotosApp(vm: MainViewModel) {
                 onOpenTrash = { screen = Screen.TRASH },
                 modifier = m,
             )
+            Screen.DUPLICATES -> DuplicatesScreen(
+                vm = vm,
+                onBack = { screen = Screen.HOME },
+                onOpenTrash = { screen = Screen.TRASH },
+                modifier = m,
+            )
             Screen.TRASH -> TrashScreen(
+                vm = vm,
+                onBack = { screen = Screen.HOME },
+                modifier = m,
+            )
+            Screen.STATS -> StatsScreen(
+                vm = vm,
+                onBack = { screen = Screen.HOME },
+                modifier = m,
+            )
+            Screen.SETTINGS -> SettingsScreen(
                 vm = vm,
                 onBack = { screen = Screen.HOME },
                 modifier = m,

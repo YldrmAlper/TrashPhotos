@@ -1,7 +1,12 @@
 package com.alper.trashphotos.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,46 +14,54 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
-import android.content.Intent
-import android.net.Uri
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.alper.trashphotos.BuildConfig
+import com.alper.trashphotos.data.PhotoFilter
 import com.alper.trashphotos.gallery.MediaAccess
 
 @Composable
 fun HomeScreen(
     vm: MainViewModel,
     access: MediaAccess,
-    onStartSwipe: () -> Unit,
+    onStartSwipe: (PhotoFilter?) -> Unit,
+    onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenSettings: () -> Unit,
     onFixAccess: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -56,17 +69,22 @@ fun HomeScreen(
     val pending by vm.pendingCount.collectAsStateWithLifecycle()
     val queued by vm.queueCount.collectAsStateWithLifecycle()
     val queuedBytes by vm.queueBytes.collectAsStateWithLifecycle()
+    val dupGroups by vm.dupGroups.collectAsStateWithLifecycle()
+    val stats by vm.statsStore.state.collectAsStateWithLifecycle()
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("TrashPhotos", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            if (vm.syncing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            if (vm.syncing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            IconButton(onClick = onOpenStats) { Icon(Icons.Filled.Info, "İstatistikler") }
+            IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Ayarlar") }
         }
 
         if (access == MediaAccess.PARTIAL) {
@@ -81,38 +99,82 @@ fun HomeScreen(
         }
 
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatRow("Galerideki fotoğraf", if (!vm.initialSyncDone && total == 0) "…" else "%,d".format(total))
                 StatRow("İncelenmemiş", "%,d".format(pending))
-                StatRow("Çöp kuyruğunda", "%,d  (%s)".format(queued, formatBytes(queuedBytes)))
+                StatRow("Çöp kuyruğunda", "%,d (%s)".format(queued, formatBytes(queuedBytes)))
+                if (stats.deletedCount > 0) {
+                    StatRow(
+                        "Şimdiye kadar açılan",
+                        "%,d foto (%s)".format(stats.deletedCount, formatBytes(stats.deletedBytes)),
+                    )
+                }
             }
         }
 
         ScanCard(vm)
 
-        Spacer(Modifier.weight(1f))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Hızlı kategoriler", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    listOf(
+                        PhotoFilter.TEXT,
+                        PhotoFilter.NO_FACE,
+                        PhotoFilter.FOOD,
+                        PhotoFilter.WHATSAPP,
+                        PhotoFilter.BAD_SHOT,
+                        PhotoFilter.LOW_RES,
+                        PhotoFilter.QR,
+                        PhotoFilter.BIG,
+                    ),
+                ) { filter ->
+                    AssistChip(
+                        onClick = { onStartSwipe(filter) },
+                        label = { Text(filter.label) },
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.weight(1f, fill = false))
 
         Button(
-            onClick = onStartSwipe,
+            onClick = { onStartSwipe(null) },
             enabled = pending > 0,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                .height(54.dp),
         ) {
             Icon(Icons.Filled.PlayArrow, null)
             Spacer(Modifier.size(8.dp))
             Text("Kaydırmaya başla")
         }
-        OutlinedButton(
-            onClick = onOpenTrash,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-        ) {
-            Icon(Icons.Filled.Delete, null)
-            Spacer(Modifier.size(8.dp))
-            Text("Çöp kuyruğu ($queued)")
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = onOpenDuplicates,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp),
+            ) {
+                Text("Benzerler (${dupGroups.size})")
+            }
+            OutlinedButton(
+                onClick = onOpenTrash,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp),
+            ) {
+                Icon(Icons.Filled.Delete, null, Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Çöp ($queued)")
+            }
         }
+
         Text(
             "v${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.labelSmall,
@@ -139,10 +201,10 @@ private fun ScanCard(vm: MainViewModel) {
     }
 
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Akıllı tarama", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             ProgressRow("Hızlı (bulanık, benzer)", quick, total)
-            ProgressRow("Derin (yazı, yüz, yemek)", ml, total)
+            ProgressRow("Derin (yazı, yüz, yemek, QR)", ml, total)
             if (!running) {
                 vm.lastStop?.let { (reason, _) ->
                     Text(reason.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -1,38 +1,39 @@
 package com.alper.trashphotos.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.FilterChip
-import com.alper.trashphotos.data.PhotoFilter
-import androidx.compose.ui.unit.dp
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.alper.trashphotos.data.PhotoEntity
+import com.alper.trashphotos.data.PhotoFilter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +47,7 @@ fun SwipeScreen(
     val pending by vm.filteredCount.collectAsStateWithLifecycle()
     val selected by vm.filters.collectAsStateWithLifecycle()
     val queued by vm.queueCount.collectAsStateWithLifecycle()
+    val mlScanned by vm.mlScanned.collectAsStateWithLifecycle()
     var viewing by remember { mutableStateOf<PhotoEntity?>(null) }
 
     Column(modifier.fillMaxSize()) {
@@ -68,8 +70,7 @@ fun SwipeScreen(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // ML filtreleri derin tarama gelene kadar gizli
-            items(PhotoFilter.entries.filter { !it.needsMl }) { f ->
+            items(PhotoFilter.entries) { f ->
                 FilterChip(
                     selected = f in selected,
                     onClick = { vm.toggleFilter(f) },
@@ -78,9 +79,18 @@ fun SwipeScreen(
             }
         }
 
+        if (selected.any { it.needsMl } && mlScanned == 0) {
+            Text(
+                "Bu filtre derin tarama verisi kullanır; ana ekrandan taramayı başlatabilirsin.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+
         if (deck.isEmpty()) {
             Box(Modifier.fillMaxSize()) {
-                EmptyDeck("İncelenecek foto kalmadı 🎉", Modifier.fillMaxSize())
+                EmptyDeck("Bu filtrede incelenecek foto kalmadı 🎉", Modifier.fillMaxSize())
                 if (vm.canUndo) {
                     TextButton(
                         onClick = vm::undo,

@@ -2,34 +2,44 @@ package com.alper.trashphotos.ui
 
 import android.app.Application
 import android.app.PendingIntent
+import android.os.Bundle
 import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.alper.trashphotos.TrashApp
-import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.data.FilterQuery
+import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.data.PhotoFilter
+import com.alper.trashphotos.data.StatsStore
+import com.alper.trashphotos.gallery.GallerySync
+import com.alper.trashphotos.scan.DupGroup
+import com.alper.trashphotos.scan.DuplicatesEngine
+import com.alper.trashphotos.scan.FilterThresholds
 import com.alper.trashphotos.scan.ScanSettings
 import com.alper.trashphotos.scan.ScanWorker
 import com.alper.trashphotos.scan.StopReason
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
-import com.alper.trashphotos.gallery.GallerySync
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val dao = (app as TrashApp).db.photoDao()
+    val statsStore = StatsStore(app)
 
     private fun <T> kotlinx.coroutines.flow.Flow<T>.state(initial: T): StateFlow<T> =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
@@ -39,10 +49,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val queueCount = dao.queueCount().state(0)
     val queueBytes = dao.queueBytes().state(0L)
     val queue = dao.queue().state(emptyList())
+    val trashedPhotos = dao.trashedPhotos().state(emptyList())
+    val keptCount = dao.keptCount().state(0)
+    val totalGalleryBytes = dao.totalGalleryBytes().state(0L)
     val quickScanned = dao.scannedCount(1).state(0)
     val mlScanned = dao.scannedCount(2).state(0)
 
-    // ---------- Filtreler ----------
+    // ---------- Ayarlar & Filtreler ----------
+
+    val thresholds = MutableStateFlow(ScanSettings.thresholds(app))
+
+    fun updateThresholds(next: FilterThresholds) {
+        ScanSettings.saveThresholds(getApplication(), next)
+        thresholds.value = next
+    }
 
     private val randomSeed = System.currentTimeMillis() % 1_000_003
     val filters = MutableStateFlow<Set<PhotoFilter>>(emptySet())
@@ -51,13 +71,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         filters.value = filters.value.let { if (f in it) it - f else it + f }
     }
 
+    fun selectSingleFilter(f: PhotoFilter?) {
+        filters.value = if (f == null) emptySet() else setOf(f)
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    val deck = filters.flatMapLatest { dao.deckRaw(FilterQuery.deck(it, DECK_SIZE, randomSeed, System.currentTimeMillis())) }
+    val deck = combine(filters, thresholds) { f, t -> f to t }
+        .flatMapLatest { (f, t) ->
+            dao.deckRaw(FilterQuery.deck(f, DECK_SIZE, randomSeed, System.currentTimeMillis(), t))
+        }
         .state(emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val filteredCount = filters.flatMapLatest { dao.countRaw(FilterQuery.count(it, System.currentTimeMillis())) }
+    val filteredCount = combine(filters, thresholds) { f, t -> f to t }
+        .flatMapLatest { (f, t) ->
+            dao.countRaw(FilterQuery.count(f, System.currentTimeMillis(), t))
+        }
         .state(0)
+
+    // ---------- Benzerler & Birebir Kopyalar ----------
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val dupGroups: StateFlow<List<DupGroup>> = combine(dao.dupCandidates(), thresholds) { list, t ->
+        list to t.dupHammingMax
+    }.mapLatest { (list, maxHamming) ->
+        withContext(Dispatchers.Default) {
+            DuplicatesEngine.group(list, maxHamming)
+        }
+    }.state(emptyList())
+
+    fun resolveDupGroup(group: DupGroup, keeperIds: Set<Long>) {
+        val keep = group.photos.filter { it.mediaId in keeperIds }.map { it.mediaId }
+        val trash = group.photos.filter { it.mediaId !in keeperIds }.map { it.mediaId }
+        viewModelScope.launch {
+            if (keep.isNotEmpty()) dao.markReviewedBatch(keep)
+            if (trash.isNotEmpty()) dao.markQueuedBatch(trash, System.currentTimeMillis())
+        }
+    }
+
+    fun keepAllInGroup(group: DupGroup) {
+        val ids = group.photos.map { it.mediaId }
+        viewModelScope.launch {
+            if (ids.isNotEmpty()) dao.markReviewedBatch(ids)
+        }
+    }
 
     // ---------- Tarama ----------
 
@@ -135,7 +192,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------- Çöp kuyruğu ----------
+    // ---------- Çöp kuyruğu & Geri yükleme ----------
 
     fun removeFromQueue(mediaId: Long) {
         undoStack.removeAll { it.mediaId == mediaId }
@@ -144,6 +201,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var pendingTrashIds: List<Long> = emptyList()
+    private var pendingRestoreIds: List<Long> = emptyList()
 
     /** Sistem onay penceresi için PendingIntent hazırlar. Kuyruk boşsa null. */
     suspend fun createTrashRequest(): PendingIntent? {
@@ -161,7 +219,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val idSet = ids.toSet()
         undoStack.removeAll { it.mediaId in idSet }
         canUndo = undoStack.isNotEmpty()
-        viewModelScope.launch { dao.markTrashed(ids, System.currentTimeMillis()) }
+        viewModelScope.launch {
+            val entities = dao.getByIds(ids)
+            statsStore.recordTrashed(entities)
+            dao.markTrashed(ids, System.currentTimeMillis())
+        }
+    }
+
+    /** Çöpten geri yükleme isteği hazırlar. Sistem dışından silinmiş olanları DB'den temizler. */
+    suspend fun createRestoreRequest(requestedIds: List<Long>): PendingIntent? = withContext(Dispatchers.IO) {
+        if (requestedIds.isEmpty()) return@withContext null
+        val cr = getApplication<Application>().contentResolver
+        val existingIds = HashSet<Long>()
+        val args = Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+            putString(
+                android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${MediaStore.Images.Media._ID} IN (${requestedIds.joinToString(",")})",
+            )
+        }
+        cr.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Images.Media._ID),
+            args,
+            null,
+        )?.use { c ->
+            val idx = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+            while (c.moveToNext()) existingIds += c.getLong(idx)
+        }
+
+        val valid = requestedIds.filter { it in existingIds }
+        val missing = requestedIds.filter { it !in existingIds }
+        if (missing.isNotEmpty()) {
+            dao.deleteIds(missing)
+        }
+        if (valid.isEmpty()) return@withContext null
+
+        pendingRestoreIds = valid
+        val uris = valid.map { GallerySync.uriOf(it) }
+        MediaStore.createTrashRequest(cr, uris, false)
+    }
+
+    fun onRestoreResult(approved: Boolean) {
+        val ids = pendingRestoreIds
+        pendingRestoreIds = emptyList()
+        if (!approved || ids.isEmpty()) return
+        viewModelScope.launch {
+            val entities = dao.getByIds(ids)
+            statsStore.recordRestored(entities)
+            dao.markRestored(ids)
+        }
     }
 
     companion object {
