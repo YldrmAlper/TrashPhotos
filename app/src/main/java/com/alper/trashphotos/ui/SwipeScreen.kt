@@ -1,0 +1,89 @@
+package com.alper.trashphotos.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Badge
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.alper.trashphotos.data.PhotoEntity
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SwipeScreen(
+    vm: MainViewModel,
+    onBack: () -> Unit,
+    onOpenTrash: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val deck by vm.deck.collectAsStateWithLifecycle()
+    val pending by vm.pendingCount.collectAsStateWithLifecycle()
+    val queued by vm.queueCount.collectAsStateWithLifecycle()
+    var viewing by remember { mutableStateOf<PhotoEntity?>(null) }
+
+    Column(modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("Kalan: %,d".format(pending)) },
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri") }
+            },
+            actions = {
+                IconButton(onClick = onOpenTrash) {
+                    BadgedBox(badge = { if (queued > 0) Badge { Text("$queued") } }) {
+                        Icon(Icons.Filled.Delete, "Çöp kuyruğu")
+                    }
+                }
+            },
+        )
+
+        if (deck.isEmpty()) {
+            Box(Modifier.fillMaxSize()) {
+                EmptyDeck("İncelenecek foto kalmadı 🎉", Modifier.fillMaxSize())
+                if (vm.canUndo) {
+                    TextButton(
+                        onClick = vm::undo,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(32.dp),
+                    ) { Text("Son kaydırmayı geri al") }
+                }
+            }
+        } else {
+            SwipeDeck(
+                photos = deck,
+                canUndo = vm.canUndo,
+                onTrash = vm::swipeLeft,
+                onKeep = vm::swipeRight,
+                onUndo = vm::undo,
+                onOpen = { viewing = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(top = 4.dp),
+            )
+        }
+    }
+
+    viewing?.let { PhotoViewer(it) { viewing = null } }
+}

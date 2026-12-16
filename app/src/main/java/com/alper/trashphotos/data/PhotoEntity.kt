@@ -1,0 +1,58 @@
+package com.alper.trashphotos.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * Galerideki her fotoğraf için bir satır.
+ * Tarama sonuçları boolean değil HAM değer olarak tutulur; eşikler sorguda uygulanır.
+ */
+@Entity(
+    tableName = "photos",
+    indices = [
+        Index("dateTaken"),
+        Index("scanStage"),
+        Index("isReviewed"),
+        Index("inTrashQueue"),
+    ],
+)
+data class PhotoEntity(
+    @PrimaryKey val mediaId: Long,
+    val dateTaken: Long,          // ms
+    val dateModified: Long,       // sn (MediaStore)
+    val relativePath: String,
+    val displayName: String,
+    val width: Int,
+    val height: Int,
+    val sizeBytes: Long,
+
+    // 0 = taranmadı, 1 = hızlı aşama bitti, 2 = ML aşaması bitti
+    val scanStage: Int = 0,
+
+    // Aşama 1 (thumbnail)
+    val dHash: Long? = null,
+    val blurVar: Float? = null,
+    val brightness: Float? = null,
+    val colorStd: Float? = null,
+    val hasCameraExif: Boolean? = null,
+
+    // Aşama 2 (ML)
+    val charCount: Int? = null,
+    val faceCount: Int? = null,
+    val foodScore: Float? = null,
+    val labels: String? = null,
+    val hasBarcode: Boolean? = null,
+
+    // Kullanıcı durumu
+    val isReviewed: Boolean = false,
+    val inTrashQueue: Boolean = false,
+    val queuedAt: Long? = null,
+    val trashedAt: Long? = null,
+)
+
+data class SyncInfo(
+    val mediaId: Long,
+    val dateModified: Long,
+    val trashedAt: Long?,
+)
