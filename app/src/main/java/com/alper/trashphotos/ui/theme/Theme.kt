@@ -25,3 +25,4 @@ fun TrashTheme(content: @Composable () -> Unit) {
     }
     MaterialTheme(colorScheme = scheme, content = content)
 }
+

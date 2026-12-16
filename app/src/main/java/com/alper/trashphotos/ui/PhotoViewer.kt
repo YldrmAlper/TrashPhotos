@@ -78,3 +78,4 @@ fun PhotoViewer(photo: PhotoEntity, onDismiss: () -> Unit) {
         }
     }
 }
+

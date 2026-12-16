@@ -59,3 +59,4 @@ jobs:
           body: ${{ github.event.head_commit.message }}
           files: TrashPhotos-v*.apk
           make_latest: true
+

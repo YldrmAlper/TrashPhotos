@@ -22,6 +22,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -75,15 +88,7 @@ fun HomeScreen(
             }
         }
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                Text("Akıllı tarama", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Yazılı, yüzsüz, yemek, bulanık ve benzer foto filtreleri bir sonraki sürümde geliyor.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        ScanCard(vm)
 
         Spacer(Modifier.weight(1f))
 
@@ -113,6 +118,69 @@ fun HomeScreen(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
+    }
+}
+
+@Composable
+private fun ScanCard(vm: MainViewModel) {
+    val context = LocalContext.current
+    val running by vm.scanRunning.collectAsStateWithLifecycle()
+    val total by vm.totalCount.collectAsStateWithLifecycle()
+    val quick by vm.quickScanned.collectAsStateWithLifecycle()
+    val ml by vm.mlScanned.collectAsStateWithLifecycle()
+
+    LaunchedEffect(running) { if (!running) vm.refreshLastStop() }
+
+    val power = remember { context.getSystemService(PowerManager::class.java) }
+    var batteryOk by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        batteryOk = power.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Akıllı tarama", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            ProgressRow("Hızlı (bulanık, benzer)", quick, total)
+            ProgressRow("Derin (yazı, yüz, yemek)", ml, total)
+            if (!running) {
+                vm.lastStop?.let { (reason, _) ->
+                    Text(reason.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (running) {
+                OutlinedButton(onClick = vm::stopScan, modifier = Modifier.fillMaxWidth()) { Text("Taramayı durdur") }
+            } else {
+                Button(
+                    onClick = vm::startScan,
+                    enabled = quick < total || ml < total,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (quick == 0) "Taramayı başlat" else "Taramaya devam et") }
+            }
+            if (!batteryOk) {
+                TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
+                        )
+                    }
+                }) { Text("⚠️ MIUI taramayı öldürmesin: pil kısıtlamasını kaldır") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressRow(label: String, done: Int, total: Int) {
+    Column {
+        Row(Modifier.fillMaxWidth()) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.weight(1f))
+            Text("%,d / %,d".format(done, total), style = MaterialTheme.typography.bodySmall)
+        }
+        LinearProgressIndicator(
+            progress = { if (total == 0) 0f else done.toFloat() / total },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         )
     }
 }

@@ -86,3 +86,4 @@ object GallerySync {
         Result(inserts.size, modified.size, deletes.size)
     }
 }
+

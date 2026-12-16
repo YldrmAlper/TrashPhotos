@@ -21,6 +21,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.FilterChip
+import com.alper.trashphotos.data.PhotoFilter
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Box
@@ -37,7 +43,8 @@ fun SwipeScreen(
     modifier: Modifier = Modifier,
 ) {
     val deck by vm.deck.collectAsStateWithLifecycle()
-    val pending by vm.pendingCount.collectAsStateWithLifecycle()
+    val pending by vm.filteredCount.collectAsStateWithLifecycle()
+    val selected by vm.filters.collectAsStateWithLifecycle()
     val queued by vm.queueCount.collectAsStateWithLifecycle()
     var viewing by remember { mutableStateOf<PhotoEntity?>(null) }
 
@@ -56,6 +63,20 @@ fun SwipeScreen(
                 }
             },
         )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // ML filtreleri derin tarama gelene kadar gizli
+            items(PhotoFilter.entries.filter { !it.needsMl }) { f ->
+                FilterChip(
+                    selected = f in selected,
+                    onClick = { vm.toggleFilter(f) },
+                    label = { Text(f.label) },
+                )
+            }
+        }
 
         if (deck.isEmpty()) {
             Box(Modifier.fillMaxSize()) {

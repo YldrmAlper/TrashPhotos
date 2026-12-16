@@ -10,6 +10,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alper.trashphotos.TrashApp
 import com.alper.trashphotos.data.PhotoEntity
+import com.alper.trashphotos.data.FilterQuery
+import com.alper.trashphotos.data.PhotoFilter
+import com.alper.trashphotos.scan.ScanSettings
+import com.alper.trashphotos.scan.ScanWorker
+import com.alper.trashphotos.scan.StopReason
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import com.alper.trashphotos.gallery.GallerySync
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,8 +38,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val pendingCount = dao.pendingCount().state(0)
     val queueCount = dao.queueCount().state(0)
     val queueBytes = dao.queueBytes().state(0L)
-    val deck = dao.deck(DECK_SIZE).state(emptyList())
     val queue = dao.queue().state(emptyList())
+    val quickScanned = dao.scannedCount(1).state(0)
+    val mlScanned = dao.scannedCount(2).state(0)
+
+    // ---------- Filtreler ----------
+
+    private val randomSeed = System.currentTimeMillis() % 1_000_003
+    val filters = MutableStateFlow<Set<PhotoFilter>>(emptySet())
+
+    fun toggleFilter(f: PhotoFilter) {
+        filters.value = filters.value.let { if (f in it) it - f else it + f }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val deck = filters.flatMapLatest { dao.deckRaw(FilterQuery.deck(it, DECK_SIZE, randomSeed, System.currentTimeMillis())) }
+        .state(emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val filteredCount = filters.flatMapLatest { dao.countRaw(FilterQuery.count(it, System.currentTimeMillis())) }
+        .state(0)
+
+    // ---------- Tarama ----------
+
+    val scanRunning = WorkManager.getInstance(app)
+        .getWorkInfosForUniqueWorkFlow(ScanWorker.WORK_NAME)
+        .map { list -> list.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED } }
+        .state(false)
+
+    var lastStop by mutableStateOf(ScanSettings.lastStop(app))
+        private set
+
+    fun startScan() = ScanWorker.start(getApplication())
+
+    fun stopScan() {
+        ScanWorker.stop(getApplication())
+        ScanSettings.setLastStop(getApplication(), StopReason.CANCELLED, 0)
+        refreshLastStop()
+    }
+
+    fun refreshLastStop() {
+        lastStop = ScanSettings.lastStop(getApplication())
+    }
 
     var syncing by mutableStateOf(false)
         private set

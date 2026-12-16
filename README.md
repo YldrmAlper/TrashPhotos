@@ -11,3 +11,4 @@ Gerekli repo secret'ları (Settings → Secrets and variables → Actions):
 
 ## Güncelleme
 [Obtainium](https://github.com/ImranR98/Obtainium) ile bu repo'nun Releases'ı takip edilir.
+

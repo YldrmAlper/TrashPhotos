@@ -56,3 +56,4 @@ data class SyncInfo(
     val dateModified: Long,
     val trashedAt: Long?,
 )
+

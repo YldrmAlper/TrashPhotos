@@ -19,3 +19,4 @@ fun formatDate(ms: Long): String =
 /** "Pictures/WhatsApp/Media/WhatsApp Images/" -> "WhatsApp Images" */
 fun folderName(relativePath: String): String =
     relativePath.trimEnd('/').substringAfterLast('/').ifEmpty { relativePath }
+

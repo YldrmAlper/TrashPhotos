@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
@@ -80,6 +82,37 @@ abstract class PhotoDao {
 
     @Query("UPDATE photos SET inTrashQueue = :value, queuedAt = :time WHERE mediaId = :id")
     abstract suspend fun setQueued(id: Long, value: Boolean, time: Long?)
+
+    // ---------- Filtreli deste (dinamik SQL) ----------
+
+    @RawQuery(observedEntities = [PhotoEntity::class])
+    abstract fun deckRaw(query: SupportSQLiteQuery): Flow<List<PhotoEntity>>
+
+    @RawQuery(observedEntities = [PhotoEntity::class])
+    abstract fun countRaw(query: SupportSQLiteQuery): Flow<Int>
+
+    // ---------- Tarama ----------
+
+    @Query("SELECT COUNT(*) FROM photos WHERE scanStage = :stage AND trashedAt IS NULL")
+    abstract suspend fun countAtStage(stage: Int): Int
+
+    @Query(
+        """SELECT mediaId, dateModified, trashedAt FROM photos
+           WHERE scanStage = :stage AND trashedAt IS NULL
+           ORDER BY dateTaken DESC LIMIT :limit"""
+    )
+    abstract suspend fun nextAtStage(stage: Int, limit: Int): List<SyncInfo>
+
+    @Query(
+        """UPDATE photos SET scanStage = 1, dHash = :dHash, blurVar = :blurVar, brightness = :brightness,
+           colorStd = :colorStd, hasCameraExif = :hasExif WHERE mediaId = :id"""
+    )
+    abstract suspend fun updateQuick(
+        id: Long, dHash: Long?, blurVar: Float?, brightness: Float?, colorStd: Float?, hasExif: Boolean?,
+    )
+
+    @Query("SELECT COUNT(*) FROM photos WHERE scanStage >= :stage AND trashedAt IS NULL")
+    abstract fun scannedCount(stage: Int): Flow<Int>
 
     // ---------- Çöp kuyruğu ----------
 
