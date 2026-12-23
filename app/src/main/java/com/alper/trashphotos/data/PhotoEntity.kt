@@ -1,5 +1,6 @@
 package com.alper.trashphotos.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -51,12 +52,24 @@ data class PhotoEntity(
     val inTrashQueue: Boolean = false,
     val queuedAt: Long? = null,
     val trashedAt: Long? = null,
+
+    /** Kısmi galeri izninde görünmeyen foto: satır korunur ama listelerde ve taramada yer almaz. */
+    @ColumnInfo(defaultValue = "0") val isHidden: Boolean = false,
 )
 
 data class SyncInfo(
     val mediaId: Long,
     val dateModified: Long,
     val trashedAt: Long?,
+)
+
+/** Senkronun karar vermek için ihtiyaç duyduğu satır durumu. */
+data class SyncState(
+    val mediaId: Long,
+    val dateModified: Long,
+    val inTrashQueue: Boolean,
+    val trashedAt: Long?,
+    val isHidden: Boolean,
 )
 
 data class DupCandidate(

@@ -14,8 +14,8 @@ abstract class PhotoDao {
 
     // ---------- Senkronizasyon ----------
 
-    @Query("SELECT mediaId, dateModified, trashedAt FROM photos")
-    abstract suspend fun getSyncInfo(): List<SyncInfo>
+    @Query("SELECT mediaId, dateModified, inTrashQueue, trashedAt, isHidden FROM photos")
+    abstract suspend fun getSyncStates(): List<SyncState>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun insertAll(items: List<PhotoEntity>)
@@ -35,9 +35,16 @@ abstract class PhotoDao {
     @Query("DELETE FROM photos WHERE mediaId IN (:ids)")
     abstract suspend fun deleteIds(ids: List<Long>)
 
+    /** Senkron sürerken çöpe taşınan satır silinmesin diye trashedAt yeniden kontrol edilir. */
+    @Query("DELETE FROM photos WHERE trashedAt IS NULL AND mediaId IN (:ids)")
+    abstract suspend fun deleteMissing(ids: List<Long>)
+
     /** Uygulama dışından çöpten geri alınanlar: tekrar karşına çıkmasın diye reviewed. */
     @Query("UPDATE photos SET trashedAt = NULL, isReviewed = 1, reviewedAt = :time WHERE mediaId IN (:ids)")
     abstract suspend fun markRestored(ids: List<Long>, time: Long)
+
+    @Query("UPDATE photos SET isHidden = :hidden WHERE mediaId IN (:ids)")
+    abstract suspend fun setHidden(ids: List<Long>, hidden: Boolean)
 
     @Transaction
     open suspend fun applySync(
@@ -45,35 +52,39 @@ abstract class PhotoDao {
         modified: List<PhotoEntity>,
         deletes: List<Long>,
         restored: List<Long>,
+        hide: List<Long>,
+        show: List<Long>,
     ) {
         inserts.chunked(500).forEach { insertAll(it) }
         modified.forEach {
             resetModified(it.mediaId, it.dateModified, it.sizeBytes, it.width, it.height, it.relativePath, it.displayName)
         }
-        deletes.chunked(500).forEach { deleteIds(it) }
+        deletes.chunked(500).forEach { deleteMissing(it) }
         val now = System.currentTimeMillis()
         restored.chunked(500).forEach { markRestored(it, now) }
+        hide.chunked(500).forEach { setHidden(it, true) }
+        show.chunked(500).forEach { setHidden(it, false) }
     }
 
     // ---------- Sayılar ----------
 
-    @Query("SELECT COUNT(*) FROM photos WHERE trashedAt IS NULL")
+    @Query("SELECT COUNT(*) FROM photos WHERE isHidden = 0 AND trashedAt IS NULL")
     abstract fun totalCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM photos WHERE trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0")
+    @Query("SELECT COUNT(*) FROM photos WHERE isHidden = 0 AND trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0")
     abstract fun pendingCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM photos WHERE inTrashQueue = 1")
+    @Query("SELECT COUNT(*) FROM photos WHERE isHidden = 0 AND inTrashQueue = 1")
     abstract fun queueCount(): Flow<Int>
 
-    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM photos WHERE inTrashQueue = 1")
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM photos WHERE isHidden = 0 AND inTrashQueue = 1")
     abstract fun queueBytes(): Flow<Long>
 
     // ---------- Deste ----------
 
     @Query(
         """SELECT * FROM photos
-           WHERE trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0
+           WHERE isHidden = 0 AND trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0
            ORDER BY dateTaken DESC LIMIT :limit"""
     )
     abstract fun deck(limit: Int): Flow<List<PhotoEntity>>
@@ -94,12 +105,12 @@ abstract class PhotoDao {
 
     // ---------- Tarama ----------
 
-    @Query("SELECT COUNT(*) FROM photos WHERE scanStage = :stage AND trashedAt IS NULL")
+    @Query("SELECT COUNT(*) FROM photos WHERE scanStage = :stage AND isHidden = 0 AND trashedAt IS NULL")
     abstract suspend fun countAtStage(stage: Int): Int
 
     @Query(
         """SELECT mediaId, dateModified, trashedAt FROM photos
-           WHERE scanStage = :stage AND trashedAt IS NULL
+           WHERE scanStage = :stage AND isHidden = 0 AND trashedAt IS NULL
            ORDER BY dateTaken DESC LIMIT :limit"""
     )
     abstract suspend fun nextAtStage(stage: Int, limit: Int): List<SyncInfo>
@@ -112,7 +123,7 @@ abstract class PhotoDao {
         id: Long, dHash: Long?, blurVar: Float?, brightness: Float?, colorStd: Float?, hasExif: Boolean?,
     )
 
-    @Query("SELECT COUNT(*) FROM photos WHERE scanStage >= :stage AND trashedAt IS NULL")
+    @Query("SELECT COUNT(*) FROM photos WHERE scanStage >= :stage AND isHidden = 0 AND trashedAt IS NULL")
     abstract fun scannedCount(stage: Int): Flow<Int>
 
     @Query(
@@ -135,7 +146,7 @@ abstract class PhotoDao {
     @Query(
         """SELECT mediaId, dateTaken, dateModified, relativePath, displayName, width, height, sizeBytes, dHash, blurVar
            FROM photos
-           WHERE trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0 AND dHash IS NOT NULL
+           WHERE isHidden = 0 AND trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0 AND dHash IS NOT NULL
            ORDER BY dateTaken DESC"""
     )
     abstract fun dupCandidates(): Flow<List<DupCandidate>>
@@ -157,10 +168,10 @@ abstract class PhotoDao {
     @Query("DELETE FROM photos WHERE trashedAt IS NOT NULL AND trashedAt < :before")
     abstract suspend fun purgeExpiredTrash(before: Long)
 
-    @Query("SELECT COUNT(*) FROM photos WHERE isReviewed = 1 AND trashedAt IS NULL")
+    @Query("SELECT COUNT(*) FROM photos WHERE isReviewed = 1 AND isHidden = 0 AND trashedAt IS NULL")
     abstract fun keptCount(): Flow<Int>
 
-    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM photos WHERE trashedAt IS NULL")
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM photos WHERE isHidden = 0 AND trashedAt IS NULL")
     abstract fun totalGalleryBytes(): Flow<Long>
 
     // ---------- İnceleme sıfırlama & Ay/Klasör ----------
@@ -177,7 +188,7 @@ abstract class PhotoDao {
                   SUM(CASE WHEN isReviewed = 1 OR inTrashQueue = 1 THEN 1 ELSE 0 END) AS cleaned,
                   COALESCE(SUM(CASE WHEN isReviewed = 0 AND inTrashQueue = 0 THEN sizeBytes ELSE 0 END), 0) AS pendingBytes
            FROM photos
-           WHERE trashedAt IS NULL AND dateTaken > 0
+           WHERE isHidden = 0 AND trashedAt IS NULL AND dateTaken > 0
            GROUP BY yearMonth
            ORDER BY yearMonth DESC"""
     )
@@ -189,18 +200,33 @@ abstract class PhotoDao {
                   SUM(CASE WHEN isReviewed = 1 OR inTrashQueue = 1 THEN 1 ELSE 0 END) AS cleaned,
                   COALESCE(SUM(CASE WHEN isReviewed = 0 AND inTrashQueue = 0 THEN sizeBytes ELSE 0 END), 0) AS pendingBytes
            FROM photos
-           WHERE trashedAt IS NULL
+           WHERE isHidden = 0 AND trashedAt IS NULL
            GROUP BY relativePath
            ORDER BY (COUNT(*) - SUM(CASE WHEN isReviewed = 1 OR inTrashQueue = 1 THEN 1 ELSE 0 END)) DESC"""
     )
     abstract fun folderBuckets(): Flow<List<FolderBucket>>
 
-    @Query("SELECT * FROM photos WHERE inTrashQueue = 1 ORDER BY queuedAt DESC")
+    @Query("SELECT * FROM photos WHERE isHidden = 0 AND inTrashQueue = 1 ORDER BY queuedAt DESC")
     abstract fun queue(): Flow<List<PhotoEntity>>
 
-    @Query("SELECT mediaId FROM photos WHERE inTrashQueue = 1 ORDER BY queuedAt ASC LIMIT :limit")
+    @Query("SELECT mediaId FROM photos WHERE isHidden = 0 AND inTrashQueue = 1 ORDER BY queuedAt ASC LIMIT :limit")
     abstract suspend fun queueIds(limit: Int): List<Long>
 
     @Query("UPDATE photos SET inTrashQueue = 0, queuedAt = NULL, trashedAt = :time WHERE mediaId IN (:ids)")
     abstract suspend fun markTrashed(ids: List<Long>, time: Long)
+
+    @Query("SELECT * FROM photos WHERE inTrashQueue = 1 AND mediaId IN (:ids)")
+    abstract suspend fun getQueuedByIds(ids: List<Long>): List<PhotoEntity>
+
+    /**
+     * Kuyruktakileri çöpe taşınmış işaretler ve yalnızca bu çağrının işaretlediklerini döner.
+     * Onay sonucu ile senkron aynı fotoyu görürse istatistiğe iki kez yazılmaz.
+     */
+    @Transaction
+    open suspend fun moveQueuedToTrashed(ids: List<Long>, time: Long): List<PhotoEntity> =
+        ids.chunked(500).flatMap { chunk ->
+            getQueuedByIds(chunk).also { found ->
+                if (found.isNotEmpty()) markTrashed(found.map { it.mediaId }, time)
+            }
+        }
 }

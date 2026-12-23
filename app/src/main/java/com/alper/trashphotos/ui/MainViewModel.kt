@@ -15,9 +15,10 @@ import com.alper.trashphotos.TrashApp
 import com.alper.trashphotos.data.FilterQuery
 import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.data.PhotoFilter
-import com.alper.trashphotos.data.StatsStore
 import com.alper.trashphotos.data.SwipeScope
 import com.alper.trashphotos.gallery.GallerySync
+import com.alper.trashphotos.gallery.MediaAccess
+import com.alper.trashphotos.gallery.Permissions
 import com.alper.trashphotos.scan.DupGroup
 import com.alper.trashphotos.scan.DuplicatesEngine
 import com.alper.trashphotos.scan.FilterThresholds
@@ -40,7 +41,7 @@ import kotlinx.coroutines.withContext
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val dao = (app as TrashApp).db.photoDao()
-    val statsStore = StatsStore(app)
+    val statsStore = (app as TrashApp).stats
 
     private fun <T> kotlinx.coroutines.flow.Flow<T>.state(initial: T): StateFlow<T> =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
@@ -75,12 +76,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         scope.value = s
     }
 
+    // Ay/klasör kartındaki sayı filtresizdir; önceki filtre açık kalırsa deste boş görünebilir.
     fun openMonth(yearMonth: String) {
+        filters.value = emptySet()
         val (start, end) = monthRangeMs(yearMonth)
         scope.value = SwipeScope.Month(yearMonth, formatYearMonth(yearMonth), start, end)
     }
 
     fun openFolder(relativePath: String) {
+        filters.value = emptySet()
         val label = folderName(relativePath).ifEmpty { "Kök dizin" }
         scope.value = SwipeScope.Folder(relativePath, label)
     }
@@ -186,7 +190,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         syncing = true
         viewModelScope.launch {
             try {
-                GallerySync.sync(getApplication(), dao)
+                GallerySync.sync(getApplication(), dao, statsStore)
             } catch (_: Exception) {
                 // izin yoksa veya MediaStore hata verirse sessizce geç
             } finally {
@@ -256,9 +260,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         undoStack.removeAll { it.mediaId in idSet }
         canUndo = undoStack.isNotEmpty()
         viewModelScope.launch {
-            val entities = dao.getByIds(ids)
-            statsStore.recordTrashed(entities)
-            dao.markTrashed(ids, System.currentTimeMillis())
+            statsStore.recordTrashed(dao.moveQueuedToTrashed(ids, System.currentTimeMillis()))
         }
     }
 
@@ -286,7 +288,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         val valid = requestedIds.filter { it in existingIds }
         val missing = requestedIds.filter { it !in existingIds }
-        if (missing.isNotEmpty()) {
+        // Kısmi izinde görünmeyen foto kalıcı silinmiş sayılmaz.
+        if (missing.isNotEmpty() && Permissions.status(getApplication()) == MediaAccess.FULL) {
             dao.deleteIds(missing)
         }
         if (valid.isEmpty()) return@withContext null

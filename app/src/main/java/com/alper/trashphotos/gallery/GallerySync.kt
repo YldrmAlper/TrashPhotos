@@ -3,9 +3,11 @@ package com.alper.trashphotos.gallery
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 import com.alper.trashphotos.data.PhotoDao
 import com.alper.trashphotos.data.PhotoEntity
+import com.alper.trashphotos.data.StatsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -20,7 +22,13 @@ object GallerySync {
      * "Aşama 0": MediaStore ile Room'u karşılaştırır. Görsel açmaz, sadece metadata okur.
      * 18k foto için ~1-2 sn.
      */
-    suspend fun sync(context: Context, dao: PhotoDao): Result = withContext(Dispatchers.IO) {
+    suspend fun sync(context: Context, dao: PhotoDao, stats: StatsStore): Result = withContext(Dispatchers.IO) {
+        val access = Permissions.status(context)
+        // İzin yokken MediaStore boş döner; bunu "hepsi silindi" sanma.
+        if (access == MediaAccess.NONE) return@withContext Result(0, 0, 0)
+
+        // MediaStore'dan önce okunur: arada çöpe taşınan foto "geri yüklenmiş" görünmesin.
+        val existing = dao.getSyncStates()
         val found = HashMap<Long, PhotoEntity>(20_000)
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
@@ -33,9 +41,10 @@ object GallerySync {
             MediaStore.Images.Media.HEIGHT,
             MediaStore.Images.Media.SIZE,
         )
-        context.contentResolver.query(
+        val cursor = context.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, null, null, null,
-        )?.use { c ->
+        ) ?: error("MediaStore sorgusu başarısız")
+        cursor.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
             val iTaken = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
             val iAdded = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
@@ -62,29 +71,24 @@ object GallerySync {
             }
         }
 
-        val existing = dao.getSyncInfo().associateBy { it.mediaId }
-
-        val inserts = ArrayList<PhotoEntity>()
-        val modified = ArrayList<PhotoEntity>()
-        val restored = ArrayList<Long>()
-        for ((id, e) in found) {
-            val old = existing[id]
-            when {
-                old == null -> inserts += e
-                old.trashedAt != null -> restored += id
-                old.dateModified != e.dateModified -> modified += e
-            }
+        val plan = planSync(found, existing, access == MediaAccess.FULL) { trashedIds(context) }
+        if (plan.trashed.isNotEmpty()) {
+            stats.recordTrashed(dao.moveQueuedToTrashed(plan.trashed, System.currentTimeMillis()))
         }
-        // Galeriden silinenler (bizim çöpe attıklarımız hariç; onları "son taşınanlar" için tutuyoruz)
-        val deletes = existing.values
-            .filter { it.mediaId !in found && it.trashedAt == null }
-            .map { it.mediaId }
-
-        if (inserts.isNotEmpty() || modified.isNotEmpty() || deletes.isNotEmpty() || restored.isNotEmpty()) {
-            dao.applySync(inserts, modified, deletes, restored)
+        if (plan.hasRowChanges) {
+            dao.applySync(plan.inserts, plan.modified, plan.deletes, plan.restored, plan.hide, plan.show)
         }
         dao.purgeExpiredTrash(System.currentTimeMillis() - 30L * 86_400_000L)
-        Result(inserts.size, modified.size, deletes.size)
+        Result(plan.inserts.size, plan.modified.size, plan.deletes.size)
+    }
+
+    private fun trashedIds(context: Context): Set<Long> {
+        val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY) }
+        val cursor = context.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media._ID), args, null,
+        ) ?: error("MediaStore çöp sorgusu başarısız")
+        return cursor.use { c ->
+            buildSet { while (c.moveToNext()) add(c.getLong(0)) }
+        }
     }
 }
-
