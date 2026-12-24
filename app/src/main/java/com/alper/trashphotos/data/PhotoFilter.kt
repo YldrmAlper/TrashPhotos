@@ -44,7 +44,7 @@ sealed interface SwipeScope {
 
 object FilterQuery {
 
-    private const val BASE = "trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0"
+    private const val BASE = "isHidden = 0 AND trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0"
 
     private fun buildWhere(
         filters: Set<PhotoFilter>,

@@ -34,7 +34,8 @@ import kotlinx.coroutines.delay
  */
 class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
-    private val dao = (ctx.applicationContext as TrashApp).db.photoDao()
+    private val app = ctx.applicationContext as TrashApp
+    private val dao = app.db.photoDao()
     private val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val battery = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
 
@@ -47,7 +48,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val limitMs = ScanSettings.timeLimitMinutes(applicationContext) * 60_000L
         setForeground(foregroundInfo("Hazırlanıyor…"))
 
-        runCatching { GallerySync.sync(applicationContext, dao) }
+        runCatching { GallerySync.sync(applicationContext, dao, app.stats) }
 
         // ---------- Aşama 1: Hızlı tarama ----------
         val quickTotal = dao.countAtStage(0)
