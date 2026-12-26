@@ -1,6 +1,7 @@
 package com.alper.trashphotos.scan
 
 import android.content.Context
+import com.alper.trashphotos.data.JunkSignal
 
 enum class StopReason(val label: String) {
     FINISHED("Tarama tamamlandı"),
@@ -19,10 +20,16 @@ data class FilterThresholds(
     val lowResMax: Int = 600,
     val oldWhatsappDays: Int = 180,
     val dupHammingMax: Int = 5,
-)
+    val junkMinScore: Int = JunkSignal.DEFAULT_MIN_SCORE,
+    val junkPoints: Map<JunkSignal, Int> = JunkSignal.DEFAULT_POINTS,
+) {
+    fun pointsOf(s: JunkSignal): Int = junkPoints[s] ?: s.defaultPoints
+}
 
 object ScanSettings {
     private const val PREFS = "scan"
+
+    private fun junkKey(s: JunkSignal) = "junk_points_${s.name}"
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -40,6 +47,8 @@ object ScanSettings {
             lowResMax = p.getInt("low_res_max", 600),
             oldWhatsappDays = p.getInt("old_wa_days", 180),
             dupHammingMax = p.getInt("dup_hamming_max", 5),
+            junkMinScore = p.getInt("junk_min_score", JunkSignal.DEFAULT_MIN_SCORE),
+            junkPoints = JunkSignal.entries.associateWith { p.getInt(junkKey(it), it.defaultPoints) },
         )
     }
 
@@ -53,6 +62,8 @@ object ScanSettings {
             .putInt("low_res_max", t.lowResMax)
             .putInt("old_wa_days", t.oldWhatsappDays)
             .putInt("dup_hamming_max", t.dupHammingMax)
+            .putInt("junk_min_score", t.junkMinScore)
+            .apply { JunkSignal.entries.forEach { putInt(junkKey(it), t.pointsOf(it)) } }
             .apply()
     }
 

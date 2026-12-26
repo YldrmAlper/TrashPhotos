@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PhotoEntity::class], version = 3, exportSchema = false)
+@Database(entities = [PhotoEntity::class], version = 4, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun photoDao(): PhotoDao
 
@@ -25,9 +25,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE photos ADD COLUMN mlAttempts INTEGER NOT NULL DEFAULT 0")
+                // Eski sürüm hatayı "hiçbir şey yok" diye yazıyordu; tamamen boş sonuçlar yeniden taranır.
+                db.execSQL(
+                    """UPDATE photos SET scanStage = 1, charCount = NULL, faceCount = NULL,
+                       foodScore = NULL, hasBarcode = NULL
+                       WHERE scanStage = 2 AND charCount = 0 AND faceCount = 0
+                       AND hasBarcode = 0 AND labels IS NULL""",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "trashphotos.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration()
                 .build()
     }

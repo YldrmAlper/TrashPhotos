@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -14,25 +15,39 @@ import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.Closeable
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/** null alan = o dedektör hata verdi; "bulunamadı" (0/false) ile karıştırılmaz. */
 data class MlResult(
-    val charCount: Int,
-    val faceCount: Int,
-    val foodScore: Float,
-    val labels: String?,
-    val hasBarcode: Boolean,
-    val textSnippet: String?,
-)
+    val charCount: Int? = null,
+    val faceCount: Int? = null,
+    val foodScore: Float? = null,
+    val labels: String? = null,
+    val hasBarcode: Boolean? = null,
+    val textSnippet: String? = null,
+) {
+    val isComplete: Boolean
+        get() = charCount != null && faceCount != null && foodScore != null && hasBarcode != null
+}
 
 private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { if (cont.isActive) cont.resume(it) }
     addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
-    addOnCanceledListener { cont.cancel() }
+    addOnCanceledListener { if (cont.isActive) cont.resumeWithException(IllegalStateException("ML Kit işi iptal etti")) }
+}
+
+private suspend fun <T> detect(name: String, task: () -> Task<T>): T? = try {
+    task().awaitResult()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Log.w("MlAnalyzer", "$name başarısız", e)
+    null
 }
 
 /**
@@ -56,36 +71,31 @@ class MlAnalyzer(private val context: Context) : Closeable {
     private val barcodeScanner = BarcodeScanning.getClient()
 
     suspend fun analyze(uri: Uri): MlResult {
-        val (bmp, rotation) = decodeDownscaled(uri, MAX_DIM)
-            ?: return MlResult(0, 0, 0f, null, false, null)
+        val (bmp, rotation) = decodeDownscaled(uri, TEXT_DIM)
+            ?: return MlResult()
 
+        val small = scaleToMax(bmp, MAX_DIM)
         return try {
-            val image = InputImage.fromBitmap(bmp, rotation)
+            val textImage = InputImage.fromBitmap(bmp, rotation)
+            val image = InputImage.fromBitmap(small, rotation)
 
-            val text = runCatching { textRecognizer.process(image).awaitResult() }.getOrNull()
-            val rawText = text?.text.orEmpty()
-            val charCount = rawText.count { !it.isWhitespace() }
-            val textSnippet = if (charCount >= 10) {
+            val rawText = detect("Yazı") { textRecognizer.process(textImage) }?.text
+            val charCount = rawText?.count { !it.isWhitespace() }
+            val textSnippet = if (rawText != null && charCount != null && charCount >= 10) {
                 rawText.replace(Regex("\\s+"), " ").trim().take(100).ifEmpty { null }
             } else {
                 null
             }
 
-            val faces = runCatching { faceDetector.process(image).awaitResult() }.getOrNull()
-            val faceCount = faces?.size ?: 0
+            val faceCount = detect("Yüz") { faceDetector.process(image) }?.size
 
-            val labelList = runCatching { imageLabeler.process(image).awaitResult() }.getOrNull().orEmpty()
-            var foodScore = 0f
-            for (lbl in labelList) {
-                if (lbl.text.lowercase(Locale.US) in FOOD_LABELS) {
-                    if (lbl.confidence > foodScore) foodScore = lbl.confidence
-                }
+            val labelList = detect("Etiket") { imageLabeler.process(image) }
+            val foodScore = labelList?.let { list ->
+                list.filter { it.text.lowercase(Locale.US) in FOOD_LABELS }.maxOfOrNull { it.confidence } ?: 0f
             }
-            val labels = if (labelList.isEmpty()) null
-            else labelList.take(5).joinToString(",") { it.text }
+            val labels = labelList?.take(5)?.joinToString(",") { it.text }?.ifEmpty { null }
 
-            val barcodes = runCatching { barcodeScanner.process(image).awaitResult() }.getOrNull()
-            val hasBarcode = !barcodes.isNullOrEmpty()
+            val hasBarcode = detect("QR") { barcodeScanner.process(image) }?.isNotEmpty()
 
             MlResult(
                 charCount = charCount,
@@ -96,14 +106,26 @@ class MlAnalyzer(private val context: Context) : Closeable {
                 textSnippet = textSnippet,
             )
         } finally {
+            if (small !== bmp) small.recycle()
             bmp.recycle()
         }
+    }
+
+    private fun scaleToMax(src: Bitmap, maxDim: Int): Bitmap {
+        val longest = maxOf(src.width, src.height)
+        if (longest <= maxDim) return src
+        val scale = maxDim.toFloat() / longest
+        return Bitmap.createScaledBitmap(
+            src, (src.width * scale).toInt().coerceAtLeast(1), (src.height * scale).toInt().coerceAtLeast(1), true,
+        )
     }
 
     private fun decodeDownscaled(uri: Uri, maxDim: Int): Pair<Bitmap, Int>? {
         val cr = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        // inJustDecodeBounds ile decodeStream HER ZAMAN null döner; sonucu yalnız bounds'tan okunur.
+        val stream = cr.openInputStream(uri) ?: return null
+        stream.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sample = 1
@@ -129,17 +151,8 @@ class MlAnalyzer(private val context: Context) : Closeable {
         }
         val decoded = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
 
-        val curMax = maxOf(decoded.width, decoded.height)
-        val finalBmp = if (curMax > maxDim) {
-            val scale = maxDim.toFloat() / curMax
-            val w = (decoded.width * scale).toInt().coerceAtLeast(1)
-            val h = (decoded.height * scale).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(decoded, w, h, true).also {
-                if (it !== decoded) decoded.recycle()
-            }
-        } else {
-            decoded
-        }
+        val finalBmp = scaleToMax(decoded, maxDim)
+        if (finalBmp !== decoded) decoded.recycle()
         return finalBmp to rotation
     }
 
@@ -152,6 +165,8 @@ class MlAnalyzer(private val context: Context) : Closeable {
 
     companion object {
         private const val MAX_DIM = 720
+        /** Sık yazılı A4 fotoğrafında harfler 720 px'te okunamayacak kadar küçülüyor. */
+        private const val TEXT_DIM = 1600
         private val FOOD_LABELS = setOf(
             "food", "cuisine", "dish", "meal", "ingredient", "fast food", "dessert",
             "baked goods", "fruit", "vegetable", "beverage", "drink", "coffee",

@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.os.PowerManager
+import android.util.Log
 import android.util.Size
 import androidx.core.app.NotificationCompat
 import androidx.exifinterface.media.ExifInterface
@@ -23,6 +24,7 @@ import com.alper.trashphotos.MainActivity
 import com.alper.trashphotos.R
 import com.alper.trashphotos.TrashApp
 import com.alper.trashphotos.gallery.GallerySync
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /**
@@ -81,7 +83,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     for (item in batch) {
                         checkLimits(limitMs)?.let { return finish(it) }
                         scanMl(analyzer, item.mediaId)
-                        done++
+                        done = (done + 1).coerceAtMost(mlTotal) // yeniden denemeler toplamı aşmasın
                         if (done % 5 == 0) {
                             setForeground(foregroundInfo("Derin tarama (yazı/yüz/yemek): $done / $mlTotal"))
                         }
@@ -131,12 +133,18 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
     private suspend fun scanMl(analyzer: MlAnalyzer, mediaId: Long) {
         val uri = GallerySync.uriOf(mediaId)
-        try {
-            val res = analyzer.analyze(uri)
-            dao.updateMl(mediaId, res.charCount, res.faceCount, res.foodScore, res.labels, res.hasBarcode, res.textSnippet)
-        } catch (_: Exception) {
-            dao.updateMl(mediaId, 0, 0, 0f, null, false, null)
+        val res = try {
+            analyzer.analyze(uri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("ScanWorker", "Derin tarama başarısız: $mediaId", e)
+            MlResult()
         }
+        dao.updateMl(
+            mediaId, res.charCount, res.faceCount, res.foodScore, res.labels, res.hasBarcode, res.textSnippet,
+            res.isComplete, MAX_ML_ATTEMPTS,
+        )
     }
 
     private fun lowBatteryReason(): StopReason? {
@@ -192,6 +200,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private const val CHANNEL = "scan"
         private const val NOTIF_ID = 42
         private const val BATCH = 100
+        private const val MAX_ML_ATTEMPTS = 3
         private const val THUMB = 320
         private const val MIN_BATTERY = 20
 

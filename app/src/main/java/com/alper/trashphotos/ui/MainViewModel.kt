@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.alper.trashphotos.TrashApp
+import com.alper.trashphotos.data.DeckPhoto
 import com.alper.trashphotos.data.FilterQuery
 import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.data.PhotoFilter
@@ -90,7 +91,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFilter(f: PhotoFilter) {
-        filters.value = filters.value.let { if (f in it) it - f else it + f }
+        // Yüzlü ve Yüzsüz birlikte hep boş sonuç verir; biri seçilince öteki kalkar.
+        val opposite = when (f) {
+            PhotoFilter.FACE -> PhotoFilter.NO_FACE
+            PhotoFilter.NO_FACE -> PhotoFilter.FACE
+            else -> null
+        }
+        filters.value = filters.value.let { if (f in it) it - f else (it + f).minus(setOfNotNull(opposite)) }
     }
 
     fun selectSingleFilter(f: PhotoFilter?) {
@@ -98,7 +105,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val deck = combine(filters, thresholds, scope) { f, t, s -> Triple(f, t, s) }
+    val deck: StateFlow<List<DeckPhoto>> = combine(filters, thresholds, scope) { f, t, s -> Triple(f, t, s) }
         .flatMapLatest { (f, t, s) ->
             dao.deckRaw(FilterQuery.deck(f, DECK_SIZE, randomSeed, System.currentTimeMillis(), t, s))
         }
@@ -109,6 +116,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .flatMapLatest { (f, t, s) ->
             dao.countRaw(FilterQuery.count(f, System.currentTimeMillis(), t, s))
         }
+        .state(0)
+
+    /** Ayarlar'da puan değişince kaç fotonun aday olduğu. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val candidateCount: StateFlow<Int> = thresholds
+        .flatMapLatest { dao.countRaw(FilterQuery.count(emptySet(), System.currentTimeMillis(), it, SwipeScope.Candidates)) }
         .state(0)
 
     // ---------- Benzerler & Birebir Kopyalar ----------

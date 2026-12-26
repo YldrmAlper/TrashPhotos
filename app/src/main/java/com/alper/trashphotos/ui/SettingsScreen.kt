@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,10 +30,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.alper.trashphotos.data.JunkSignal
 import com.alper.trashphotos.scan.FilterThresholds
 import kotlin.math.roundToInt
 
@@ -39,6 +46,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val t by vm.thresholds.collectAsStateWithLifecycle()
+    val candidateCount by vm.candidateCount.collectAsStateWithLifecycle()
     val keptCount by vm.keptCount.collectAsStateWithLifecycle()
     var confirmResetAll by remember { mutableStateOf(false) }
     var resetMessage by remember { mutableStateOf<String?>(null) }
@@ -145,6 +153,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = M
                 onChange = { vm.updateThresholds(t.copy(dupHammingMax = it.roundToInt())) },
             )
 
+            JunkPointsCard(t, candidateCount, vm::updateThresholds)
+
             OutlinedButton(
                 onClick = { vm.updateThresholds(FilterThresholds()) },
                 modifier = Modifier.fillMaxWidth(),
@@ -205,6 +215,56 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = M
                 TextButton(onClick = { confirmResetAll = false }) { Text("Vazgeç") }
             },
         )
+    }
+}
+
+@Composable
+private fun JunkPointsCard(t: FilterThresholds, candidateCount: Int, onChange: (FilterThresholds) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Row(Modifier.fillMaxWidth()) {
+                Text("Silinme adayı puanları", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                Text("%,d aday".format(candidateCount), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+            StepperRow("Adaylık sınırı", t.junkMinScore, JunkSignal.MIN_SCORE_RANGE, bold = true) {
+                onChange(t.copy(junkMinScore = it))
+            }
+            HorizontalDivider()
+            JunkSignal.entries.forEach { s ->
+                StepperRow(s.label, t.pointsOf(s), JunkSignal.POINTS_RANGE) {
+                    onChange(t.copy(junkPoints = t.junkPoints + (s to it)))
+                }
+            }
+            TextButton(
+                onClick = {
+                    onChange(t.copy(junkMinScore = JunkSignal.DEFAULT_MIN_SCORE, junkPoints = JunkSignal.DEFAULT_POINTS))
+                },
+            ) { Text("Puanları sıfırla") }
+        }
+    }
+}
+
+@Composable
+private fun StepperRow(label: String, value: Int, range: IntRange, bold: Boolean = false, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), fontWeight = if (bold) FontWeight.SemiBold else null)
+        TextButton(
+            onClick = { onChange(value - 1) },
+            enabled = value > range.first,
+            modifier = Modifier.semantics { contentDescription = "$label azalt" },
+        ) { Text("−", style = MaterialTheme.typography.titleLarge) }
+        Text(
+            if (value > 0 && !bold) "+$value" else "$value".replace('-', '−'),
+            Modifier.width(32.dp),
+            textAlign = TextAlign.Center,
+            fontWeight = FontWeight.Bold,
+        )
+        TextButton(
+            onClick = { onChange(value + 1) },
+            enabled = value < range.last,
+            modifier = Modifier.semantics { contentDescription = "$label artır" },
+        ) { Text("+", style = MaterialTheme.typography.titleLarge) }
     }
 }
 

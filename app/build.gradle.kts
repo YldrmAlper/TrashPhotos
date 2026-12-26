@@ -43,6 +43,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Sanal cihazda denemek için; release yalnız arm64 kalır.
+            ndk { abiFilters += "x86_64" }
+        }
         release {
             isMinifyEnabled = false
             signingConfig = if (signingStoreFile != null) {

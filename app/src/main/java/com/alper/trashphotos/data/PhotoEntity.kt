@@ -1,6 +1,7 @@
 package com.alper.trashphotos.data
 
 import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -45,6 +46,7 @@ data class PhotoEntity(
     val labels: String? = null,
     val hasBarcode: Boolean? = null,
     val textSnippet: String? = null,
+    @ColumnInfo(defaultValue = "0") val mlAttempts: Int = 0,
 
     // Kullanıcı durumu
     val isReviewed: Boolean = false,
@@ -55,6 +57,12 @@ data class PhotoEntity(
 
     /** Kısmi galeri izninde görünmeyen foto: satır korunur ama listelerde ve taramada yer almaz. */
     @ColumnInfo(defaultValue = "0") val isHidden: Boolean = false,
+)
+
+/** Destedeki foto ve (yalnız aday destesinde) neden aday olduğu. */
+data class DeckPhoto(
+    @Embedded val photo: PhotoEntity,
+    val junkMask: Int,
 )
 
 data class SyncInfo(

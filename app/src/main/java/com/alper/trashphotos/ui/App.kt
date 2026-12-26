@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.alper.trashphotos.data.SwipeScope
 import com.alper.trashphotos.gallery.MediaAccess
 import com.alper.trashphotos.gallery.Permissions
 import kotlinx.coroutines.delay
@@ -94,6 +95,11 @@ fun TrashPhotosApp(vm: MainViewModel) {
                 onStartSwipe = { filter ->
                     vm.setScope(null)
                     vm.selectSingleFilter(filter)
+                    screen = Screen.SWIPE
+                },
+                onStartCandidates = {
+                    vm.setScope(SwipeScope.Candidates)
+                    vm.selectSingleFilter(null)
                     screen = Screen.SWIPE
                 },
                 onOpenBuckets = { screen = Screen.BUCKETS },
