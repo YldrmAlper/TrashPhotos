@@ -12,6 +12,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.alper.trashphotos.TrashApp
+import com.alper.trashphotos.crash.CrashReport
+import com.alper.trashphotos.crash.CrashReporter
 import com.alper.trashphotos.data.DeckPhoto
 import com.alper.trashphotos.data.FilterQuery
 import com.alper.trashphotos.data.PhotoEntity
@@ -195,6 +197,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var initialSyncDone by mutableStateOf(false)
         private set
+
+    // ---------- Çökme kaydı ----------
+
+    var crash by mutableStateOf<CrashReport?>(null)
+        private set
+
+    init {
+        viewModelScope.launch {
+            crash = withContext(Dispatchers.IO) { runCatching { CrashReporter.pending(app) }.getOrNull() }
+        }
+    }
+
+    fun dismissCrash() {
+        crash?.let { CrashReporter.dismiss(getApplication(), it) }
+        crash = null
+    }
 
     // ---------- Senkron ----------
 

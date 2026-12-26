@@ -50,6 +50,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.alper.trashphotos.BuildConfig
+import com.alper.trashphotos.crash.CrashReporter
 import com.alper.trashphotos.data.PhotoFilter
 import com.alper.trashphotos.gallery.MediaAccess
 
@@ -87,6 +88,20 @@ fun HomeScreen(
             if (vm.syncing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             IconButton(onClick = onOpenStats) { Icon(Icons.Filled.Info, "İstatistikler") }
             IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Ayarlar") }
+        }
+
+        vm.crash?.let { crash ->
+            val context = LocalContext.current
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Uygulama beklenmedik şekilde kapandı", fontWeight = FontWeight.SemiBold)
+                    Text(crash.title)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { CrashReporter.share(context, crash) }) { Text("Hata kaydını gönder") }
+                        TextButton(onClick = vm::dismissCrash) { Text("Kapat") }
+                    }
+                }
+            }
         }
 
         if (access == MediaAccess.PARTIAL) {

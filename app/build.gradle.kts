@@ -98,7 +98,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
 
     // Arka plan tarama
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // On-device bundled ML Kit (tamamen offline)
