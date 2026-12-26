@@ -78,7 +78,7 @@ object FilterQuery {
                 parts += "relativePath = ?"
                 args += scope.relativePath
             }
-            SwipeScope.Candidates -> parts += "${JunkSignal.scoreSql(thresholds, now)} >= ${JunkSignal.MIN_SCORE}"
+            SwipeScope.Candidates -> parts += "${JunkSignal.scoreSql(thresholds, now)} >= ${thresholds.junkMinScore}"
             null -> Unit
         }
 

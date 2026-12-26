@@ -118,6 +118,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         .state(0)
 
+    /** Ayarlar'da puan değişince kaç fotonun aday olduğu. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val candidateCount: StateFlow<Int> = thresholds
+        .flatMapLatest { dao.countRaw(FilterQuery.count(emptySet(), System.currentTimeMillis(), it, SwipeScope.Candidates)) }
+        .state(0)
+
     // ---------- Benzerler & Birebir Kopyalar ----------
 
     @OptIn(ExperimentalCoroutinesApi::class)
