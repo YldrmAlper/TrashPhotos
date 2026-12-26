@@ -86,6 +86,7 @@ fun SwipeDeck(
     onUndo: () -> Unit,
     onOpen: (PhotoEntity) -> Unit,
     modifier: Modifier = Modifier,
+    reasons: Map<Long, String> = emptyMap(),
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -127,6 +128,7 @@ fun SwipeDeck(
                     val progress = (abs(offset.value) / threshold).coerceIn(0f, 1f)
                     PhotoCard(
                         photo = next,
+                        reason = reasons[next.mediaId],
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -182,7 +184,7 @@ fun SwipeDeck(
                                 rotationZ = (offset.value / widthPx) * 14f
                             },
                     ) {
-                        PhotoCard(photo = top, modifier = Modifier.fillMaxSize())
+                        PhotoCard(photo = top, reason = reasons[top.mediaId], modifier = Modifier.fillMaxSize())
                         val p = (offset.value / threshold).coerceIn(-1f, 1f)
                         if (p > 0.05f) SwipeStamp("KALSIN", KeepGreen, p, Alignment.TopStart, -12f)
                         if (p < -0.05f) SwipeStamp("SİL", TrashRed, -p, Alignment.TopEnd, 12f)
@@ -267,7 +269,7 @@ private fun androidx.compose.foundation.layout.BoxScope.SwipeStamp(
 }
 
 @Composable
-fun PhotoCard(photo: PhotoEntity, modifier: Modifier = Modifier) {
+fun PhotoCard(photo: PhotoEntity, modifier: Modifier = Modifier, reason: String? = null) {
     val context = LocalContext.current
     Box(
         modifier = modifier
@@ -287,6 +289,18 @@ fun PhotoCard(photo: PhotoEntity, modifier: Modifier = Modifier) {
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
                 .padding(horizontal = 18.dp, vertical = 14.dp),
         ) {
+            if (reason != null) {
+                Text(
+                    reason,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .padding(bottom = 6.dp)
+                        .background(TrashRed, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
             Text(folderName(photo.relativePath), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Text(
                 "${formatDate(photo.dateTaken)} · ${formatBytes(photo.sizeBytes)}" +

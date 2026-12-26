@@ -98,7 +98,7 @@ abstract class PhotoDao {
     // ---------- Filtreli deste (dinamik SQL) ----------
 
     @RawQuery(observedEntities = [PhotoEntity::class])
-    abstract fun deckRaw(query: SupportSQLiteQuery): Flow<List<PhotoEntity>>
+    abstract fun deckRaw(query: SupportSQLiteQuery): Flow<List<DeckPhoto>>
 
     @RawQuery(observedEntities = [PhotoEntity::class])
     abstract fun countRaw(query: SupportSQLiteQuery): Flow<Int>

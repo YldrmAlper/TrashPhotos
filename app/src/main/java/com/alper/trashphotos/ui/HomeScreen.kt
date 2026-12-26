@@ -57,7 +57,8 @@ import com.alper.trashphotos.gallery.MediaAccess
 fun HomeScreen(
     vm: MainViewModel,
     access: MediaAccess,
-    onStartSwipe: (PhotoFilter?) -> Unit,
+    onStartSwipe: (PhotoFilter) -> Unit,
+    onStartCandidates: () -> Unit,
     onOpenBuckets: () -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
@@ -146,7 +147,7 @@ fun HomeScreen(
         Spacer(Modifier.weight(1f, fill = false))
 
         Button(
-            onClick = { onStartSwipe(null) },
+            onClick = onStartCandidates,
             enabled = pending > 0,
             modifier = Modifier
                 .fillMaxWidth()

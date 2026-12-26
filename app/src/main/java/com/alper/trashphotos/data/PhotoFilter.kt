@@ -30,6 +30,11 @@ enum class PhotoFilter(val label: String, val needsMl: Boolean = false) {
 sealed interface SwipeScope {
     val badgeLabel: String
 
+    /** Silinme ihtimali yüksek fotoğraflar, en güçlü aday önce. */
+    data object Candidates : SwipeScope {
+        override val badgeLabel = "🗑️ Silinme adayları"
+    }
+
     data class Month(
         val yearMonth: String,
         override val badgeLabel: String,
@@ -46,6 +51,15 @@ sealed interface SwipeScope {
 object FilterQuery {
 
     private const val BASE = "isHidden = 0 AND trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0"
+
+    fun badShot(t: FilterThresholds): String =
+        "(scanStage >= 1 AND (blurVar < ${t.blurMax} OR brightness < 22.0 OR brightness > 240.0 OR colorStd < 10.0))"
+
+    fun lowRes(t: FilterThresholds): String =
+        "(width > 0 AND height > 0 AND (width < ${t.lowResMax} OR height < ${t.lowResMax}))"
+
+    fun oldWhatsapp(t: FilterThresholds, now: Long): String =
+        "(relativePath LIKE '%WhatsApp%' AND dateTaken < ${now - t.oldWhatsappDays.toLong() * 86_400_000L})"
 
     private fun buildWhere(
         filters: Set<PhotoFilter>,
@@ -64,6 +78,7 @@ object FilterQuery {
                 parts += "relativePath = ?"
                 args += scope.relativePath
             }
+            SwipeScope.Candidates -> parts += "${JunkSignal.scoreSql(thresholds, now)} >= ${JunkSignal.MIN_SCORE}"
             null -> Unit
         }
 
@@ -80,21 +95,19 @@ object FilterQuery {
                 PhotoFilter.DOWNLOAD -> parts += "relativePath LIKE 'Download/%'"
                 PhotoFilter.SCREENSHOT -> parts += "relativePath LIKE '%Screenshot%'"
                 PhotoFilter.NO_EXIF -> parts += "hasCameraExif = 0"
-                PhotoFilter.BAD_SHOT -> parts += "(scanStage >= 1 AND (blurVar < ${thresholds.blurMax} " +
-                    "OR brightness < 22.0 OR brightness > 240.0 OR colorStd < 10.0))"
-                PhotoFilter.LOW_RES -> parts += "(width > 0 AND height > 0 AND " +
-                    "(width < ${thresholds.lowResMax} OR height < ${thresholds.lowResMax}))"
-                PhotoFilter.OLD_WHATSAPP -> parts += "(relativePath LIKE '%WhatsApp%' AND dateTaken < " +
-                    "${now - thresholds.oldWhatsappDays.toLong() * 86_400_000L})"
+                PhotoFilter.BAD_SHOT -> parts += badShot(thresholds)
+                PhotoFilter.LOW_RES -> parts += lowRes(thresholds)
+                PhotoFilter.OLD_WHATSAPP -> parts += oldWhatsapp(thresholds, now)
                 PhotoFilter.BIG, PhotoFilter.RANDOM -> Unit
             }
         }
         return parts.joinToString(" AND ") to args.toTypedArray()
     }
 
-    private fun order(filters: Set<PhotoFilter>, seed: Long): String = when {
+    private fun order(filters: Set<PhotoFilter>, seed: Long, candidateScore: String?): String = when {
         PhotoFilter.RANDOM in filters -> "((mediaId * 2654435761 + $seed) % 1000003)"
         PhotoFilter.BIG in filters -> "sizeBytes DESC"
+        candidateScore != null -> "$candidateScore DESC, dateTaken DESC"
         else -> "dateTaken DESC"
     }
 
@@ -107,8 +120,12 @@ object FilterQuery {
         scope: SwipeScope? = null,
     ): SupportSQLiteQuery {
         val (whereSql, args) = buildWhere(filters, thresholds, scope, now)
+        val candidates = scope == SwipeScope.Candidates
+        val mask = if (candidates) JunkSignal.maskSql(thresholds, now) else "0"
+        val score = if (candidates) JunkSignal.scoreSql(thresholds, now) else null
         return SimpleSQLiteQuery(
-            "SELECT * FROM photos WHERE $whereSql ORDER BY ${order(filters, seed)} LIMIT $limit",
+            "SELECT *, $mask AS junkMask FROM photos WHERE $whereSql " +
+                "ORDER BY ${order(filters, seed, score)} LIMIT $limit",
             args,
         )
     }

@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.alper.trashphotos.TrashApp
+import com.alper.trashphotos.data.DeckPhoto
 import com.alper.trashphotos.data.FilterQuery
 import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.data.PhotoFilter
@@ -104,7 +105,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val deck = combine(filters, thresholds, scope) { f, t, s -> Triple(f, t, s) }
+    val deck: StateFlow<List<DeckPhoto>> = combine(filters, thresholds, scope) { f, t, s -> Triple(f, t, s) }
         .flatMapLatest { (f, t, s) ->
             dao.deckRaw(FilterQuery.deck(f, DECK_SIZE, randomSeed, System.currentTimeMillis(), t, s))
         }
