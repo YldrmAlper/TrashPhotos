@@ -45,6 +45,7 @@ data class PhotoEntity(
     val labels: String? = null,
     val hasBarcode: Boolean? = null,
     val textSnippet: String? = null,
+    @ColumnInfo(defaultValue = "0") val mlAttempts: Int = 0,
 
     // Kullanıcı durumu
     val isReviewed: Boolean = false,

@@ -90,7 +90,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFilter(f: PhotoFilter) {
-        filters.value = filters.value.let { if (f in it) it - f else it + f }
+        // Yüzlü ve Yüzsüz birlikte hep boş sonuç verir; biri seçilince öteki kalkar.
+        val opposite = when (f) {
+            PhotoFilter.FACE -> PhotoFilter.NO_FACE
+            PhotoFilter.NO_FACE -> PhotoFilter.FACE
+            else -> null
+        }
+        filters.value = filters.value.let { if (f in it) it - f else (it + f).minus(setOfNotNull(opposite)) }
     }
 
     fun selectSingleFilter(f: PhotoFilter?) {

@@ -125,6 +125,7 @@ fun HomeScreen(
                     listOf(
                         PhotoFilter.TEXT,
                         PhotoFilter.DOCUMENT,
+                        PhotoFilter.FACE,
                         PhotoFilter.NO_FACE,
                         PhotoFilter.FOOD,
                         PhotoFilter.WHATSAPP,

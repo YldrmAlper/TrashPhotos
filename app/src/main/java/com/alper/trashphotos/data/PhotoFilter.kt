@@ -11,6 +11,7 @@ import com.alper.trashphotos.scan.FilterThresholds
 enum class PhotoFilter(val label: String, val needsMl: Boolean = false) {
     TEXT("📝 Yazılı", needsMl = true),
     DOCUMENT("🧾 Belge/Afiş", needsMl = true),
+    FACE("🙂 Yüzlü", needsMl = true),
     NO_FACE("🙈 Yüzsüz", needsMl = true),
     FOOD("🍔 Yemek", needsMl = true),
     QR("🔳 QR/Barkod", needsMl = true),
@@ -70,6 +71,7 @@ object FilterQuery {
             when (f) {
                 PhotoFilter.TEXT -> parts += "charCount >= ${thresholds.textMinChars}"
                 PhotoFilter.DOCUMENT -> parts += "charCount >= ${thresholds.docMinChars}"
+                PhotoFilter.FACE -> parts += "faceCount > 0"
                 PhotoFilter.NO_FACE -> parts += "faceCount = 0"
                 PhotoFilter.FOOD -> parts += "foodScore >= ${thresholds.foodMinScore}"
                 PhotoFilter.QR -> parts += "hasBarcode = 1"

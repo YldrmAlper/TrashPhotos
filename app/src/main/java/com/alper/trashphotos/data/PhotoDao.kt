@@ -25,7 +25,7 @@ abstract class PhotoDao {
            relativePath = :path, displayName = :name,
            scanStage = 0, dHash = NULL, blurVar = NULL, brightness = NULL, colorStd = NULL,
            hasCameraExif = NULL, charCount = NULL, faceCount = NULL, foodScore = NULL,
-           labels = NULL, hasBarcode = NULL, textSnippet = NULL
+           labels = NULL, hasBarcode = NULL, textSnippet = NULL, mlAttempts = 0
            WHERE mediaId = :id"""
     )
     abstract suspend fun resetModified(
@@ -111,7 +111,7 @@ abstract class PhotoDao {
     @Query(
         """SELECT mediaId, dateModified, trashedAt FROM photos
            WHERE scanStage = :stage AND isHidden = 0 AND trashedAt IS NULL
-           ORDER BY dateTaken DESC LIMIT :limit"""
+           ORDER BY mlAttempts, dateTaken DESC LIMIT :limit"""
     )
     abstract suspend fun nextAtStage(stage: Int, limit: Int): List<SyncInfo>
 
@@ -126,19 +126,24 @@ abstract class PhotoDao {
     @Query("SELECT COUNT(*) FROM photos WHERE scanStage >= :stage AND isHidden = 0 AND trashedAt IS NULL")
     abstract fun scannedCount(stage: Int): Flow<Int>
 
+    /** Eksik sonuçta foto aşama 1'de kalır ve sona atılıp yeniden denenir; deneme hakkı bitince bırakılır. */
     @Query(
-        """UPDATE photos SET scanStage = 2, charCount = :charCount, faceCount = :faceCount,
-           foodScore = :foodScore, labels = :labels, hasBarcode = :hasBarcode, textSnippet = :textSnippet
+        """UPDATE photos SET charCount = :charCount, faceCount = :faceCount, foodScore = :foodScore,
+           labels = :labels, hasBarcode = :hasBarcode, textSnippet = :textSnippet,
+           mlAttempts = mlAttempts + 1,
+           scanStage = CASE WHEN :complete OR mlAttempts + 1 >= :maxAttempts THEN 2 ELSE 1 END
            WHERE mediaId = :id"""
     )
     abstract suspend fun updateMl(
         id: Long,
-        charCount: Int,
-        faceCount: Int,
-        foodScore: Float,
+        charCount: Int?,
+        faceCount: Int?,
+        foodScore: Float?,
         labels: String?,
-        hasBarcode: Boolean,
+        hasBarcode: Boolean?,
         textSnippet: String?,
+        complete: Boolean,
+        maxAttempts: Int,
     )
 
     // ---------- Benzerler ----------

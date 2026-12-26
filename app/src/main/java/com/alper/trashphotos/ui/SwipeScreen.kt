@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +50,9 @@ fun SwipeScreen(
     val activeScope by vm.scope.collectAsStateWithLifecycle()
     val queued by vm.queueCount.collectAsStateWithLifecycle()
     val mlScanned by vm.mlScanned.collectAsStateWithLifecycle()
+    val total by vm.totalCount.collectAsStateWithLifecycle()
+    val scanning by vm.scanRunning.collectAsStateWithLifecycle()
+    val scanIncomplete = selected.any { it.needsMl } && mlScanned < total
     var viewing by remember { mutableStateOf<PhotoEntity?>(null) }
 
     Column(modifier.fillMaxSize()) {
@@ -89,18 +93,33 @@ fun SwipeScreen(
             }
         }
 
-        if (selected.any { it.needsMl } && mlScanned == 0) {
-            Text(
-                "Bu filtre derin tarama verisi kullanır; ana ekrandan taramayı başlatabilirsin.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+        if (scanIncomplete) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "%,d / %,d tarandı".format(mlScanned, total),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (scanning) {
+                    Text("Taranıyor…", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    TextButton(onClick = vm::startScan) {
+                        Text(if (mlScanned == 0) "Taramayı başlat" else "Devam et")
+                    }
+                }
+            }
         }
 
         if (deck.isEmpty()) {
             Box(Modifier.fillMaxSize()) {
-                EmptyDeck("Bu filtrede incelenecek foto kalmadı 🎉", Modifier.fillMaxSize())
+                EmptyDeck(
+                    if (scanIncomplete) "Taranan fotolarda sonuç yok" else "Bu filtrede incelenecek foto kalmadı 🎉",
+                    Modifier.fillMaxSize(),
+                )
                 if (vm.canUndo) {
                     TextButton(
                         onClick = vm::undo,
