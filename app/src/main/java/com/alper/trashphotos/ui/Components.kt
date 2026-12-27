@@ -54,6 +54,7 @@ object Glyphs {
 
     val Back = glyph("back", "M19 12H5M11 6l-6 6 6 6")
     val Forward = glyph("forward", "M9 5l7 7-7 7")
+    val Down = glyph("down", "M6 9.5l6 6 6-6")
     val Close = glyph("close", "M6 6l12 12M18 6L6 18")
     val Check = glyph("check", "M5 12.5l4.5 4.5L19 7.5")
     val Undo = glyph("undo", "M9 7L4 12l5 5", "M4 12h10a6 6 0 0 1 6 6v1")

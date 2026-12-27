@@ -15,7 +15,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import com.alper.trashphotos.R
 
-/** Tek vurgu rengi; yalnız silme işlemlerinde kullanılır. */
+/** Tek vurgu rengi; yalnız silme işlemlerinde ve ayar seçicilerinde kullanılır. */
 val TrashRed = Color(0xFFD63A2F)
 
 private val Ink = Color(0xFF0C0C0D)
