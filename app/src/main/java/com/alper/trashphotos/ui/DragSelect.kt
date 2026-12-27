@@ -1,6 +1,8 @@
 package com.alper.trashphotos.ui
 
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -13,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -58,11 +61,6 @@ fun Modifier.dragSelect(
         currentOnSelect(selection.at(index))
     }
 
-    fun stop() {
-        drag.selection = null
-        speed = 0f
-    }
-
     LaunchedEffect(speed != 0f) {
         while (speed != 0f) {
             state.scrollBy(speed)
@@ -72,21 +70,22 @@ fun Modifier.dragSelect(
     }
 
     return pointerInput(state) {
-        detectDragGesturesAfterLongPress(
-            onDragStart = { at ->
-                val list = currentIds
-                val index = state.indexAt(at, nearest = false)
-                if (index != null && index < list.size) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    drag.finger = at
-                    drag.size = list.size
-                    drag.lastIndex = -1
-                    drag.selection = DragSelection(list, currentSelected, index)
-                    update()
-                }
-            },
-            onDrag = { change, _ ->
-                if (drag.selection != null) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            val list = currentIds
+            val index = state.indexAt(press.position, nearest = false)
+            if (index == null || index >= list.size) return@awaitEachGesture
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            drag.finger = press.position
+            drag.size = list.size
+            drag.lastIndex = -1
+            drag.selection = DragSelection(list, currentSelected, index)
+            try {
+                update()
+                // Initial: hızlı harekette liste kaydırması parmağı bizden önce kapmasın.
+                do {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == press.id } ?: break
                     change.consume()
                     drag.finger = change.position
                     val y = change.position.y
@@ -97,11 +96,12 @@ fun Modifier.dragSelect(
                         else -> 0f
                     }
                     update()
-                }
-            },
-            onDragEnd = ::stop,
-            onDragCancel = ::stop,
-        )
+                } while (change.pressed)
+            } finally {
+                drag.selection = null
+                speed = 0f
+            }
+        }
     }
 }
 
