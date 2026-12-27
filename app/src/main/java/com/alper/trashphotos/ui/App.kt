@@ -28,12 +28,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.alper.trashphotos.data.PhotoFilter
 import com.alper.trashphotos.data.SwipeScope
 import com.alper.trashphotos.gallery.MediaAccess
 import com.alper.trashphotos.gallery.Permissions
 import kotlinx.coroutines.delay
 
-private enum class Screen { HOME, SWIPE, BUCKETS, DUPLICATES, TRASH, STATS, SETTINGS }
+private enum class Screen { HOME, SWIPE, BUCKETS, DUPLICATES, TRASH, STATS, SETTINGS, SCAN }
 
 private val TABS = setOf(Screen.HOME, Screen.DUPLICATES, Screen.BUCKETS, Screen.TRASH)
 
@@ -43,7 +44,9 @@ fun TrashPhotosApp(vm: MainViewModel) {
     var access by remember { mutableStateOf(Permissions.status(context)) }
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var grid by rememberSaveable { mutableStateOf(false) }
+    var swipeFromScan by rememberSaveable { mutableStateOf(false) }
     var trashFromSwipe by rememberSaveable { mutableStateOf(false) }
+    var dupGroupOpen by remember { mutableStateOf(false) }
     var inForeground by remember { mutableStateOf(true) }
     var sessionStartMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -83,6 +86,7 @@ fun TrashPhotosApp(vm: MainViewModel) {
 
     fun openSwipe(asGrid: Boolean = false) {
         grid = asGrid
+        swipeFromScan = screen == Screen.SCAN
         screen = Screen.SWIPE
     }
 
@@ -92,7 +96,22 @@ fun TrashPhotosApp(vm: MainViewModel) {
     }
 
     fun back() {
-        screen = if (screen == Screen.TRASH && trashFromSwipe) Screen.SWIPE else Screen.HOME
+        screen = when {
+            screen == Screen.TRASH && trashFromSwipe -> Screen.SWIPE
+            screen == Screen.SWIPE && swipeFromScan -> Screen.SCAN
+            else -> Screen.HOME
+        }
+    }
+
+    fun openFilter(filter: PhotoFilter) {
+        vm.setScope(null)
+        vm.selectSingleFilter(filter)
+        openSwipe()
+    }
+
+    fun openAll(scope: SwipeScope?) {
+        vm.showAll(scope)
+        openSwipe()
     }
 
     BackHandler(enabled = screen != Screen.HOME) { back() }
@@ -113,19 +132,10 @@ fun TrashPhotosApp(vm: MainViewModel) {
                 Screen.HOME -> HomeScreen(
                     vm = vm,
                     access = access,
-                    onStartSwipe = { filter ->
-                        vm.setScope(null)
-                        vm.selectSingleFilter(filter)
-                        openSwipe()
-                    },
-                    onStartCandidates = {
-                        vm.showAll(SwipeScope.Candidates)
-                        openSwipe()
-                    },
-                    onStartAll = {
-                        vm.showAll(null)
-                        openSwipe()
-                    },
+                    onStartSwipe = ::openFilter,
+                    onStartCandidates = { openAll(SwipeScope.Candidates) },
+                    onStartAll = { openAll(null) },
+                    onOpenScan = { screen = Screen.SCAN },
                     onOpenStats = { screen = Screen.STATS },
                     onOpenSettings = { screen = Screen.SETTINGS },
                     onFixAccess = { permLauncher.launch(Permissions.required()) },
@@ -140,12 +150,26 @@ fun TrashPhotosApp(vm: MainViewModel) {
                     modifier = content,
                 )
                 Screen.BUCKETS -> BucketsScreen(vm = vm, onOpenSwipe = { openSwipe() }, modifier = content)
-                Screen.DUPLICATES -> DuplicatesScreen(vm = vm, onOpenTrash = { openTrash(fromSwipe = false) }, modifier = content)
+                Screen.DUPLICATES -> DuplicatesScreen(
+                    vm = vm,
+                    onOpenTrash = { openTrash(fromSwipe = false) },
+                    onGroupOpen = { dupGroupOpen = it },
+                    modifier = content,
+                )
                 Screen.TRASH -> TrashScreen(vm = vm, onBack = if (trashFromSwipe) ::back else null, modifier = content)
                 Screen.STATS -> StatsScreen(vm = vm, onBack = ::back, modifier = content)
+                Screen.SCAN -> ScanScreen(
+                    vm = vm,
+                    onBack = ::back,
+                    onOpenFilter = ::openFilter,
+                    onOpenCandidates = { openAll(SwipeScope.Candidates) },
+                    onOpenAll = { openAll(null) },
+                    modifier = content,
+                )
                 Screen.SETTINGS -> SettingsScreen(vm = vm, onBack = ::back, modifier = content)
             }
-            if (screen in TABS && !(screen == Screen.TRASH && trashFromSwipe)) {
+            val subPage = (screen == Screen.TRASH && trashFromSwipe) || (screen == Screen.DUPLICATES && dupGroupOpen)
+            if (screen in TABS && !subPage) {
                 FloatingNav(
                     listOf(
                         NavItem(Glyphs.Cards, "Temizle", screen == Screen.HOME) { screen = Screen.HOME },

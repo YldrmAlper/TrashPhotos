@@ -98,6 +98,8 @@ data class DupCandidate(
     val sizeBytes: Long,
     val dHash: Long,
     val blurVar: Float?,
+    val brightness: Float?,
+    val colorStd: Float?,
 )
 
 data class MonthBucket(

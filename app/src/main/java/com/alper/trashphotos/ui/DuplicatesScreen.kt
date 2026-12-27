@@ -1,5 +1,6 @@
 package com.alper.trashphotos.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,16 +12,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -32,11 +40,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,11 +58,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -73,6 +83,7 @@ private enum class DupTabFilter(val label: String) {
 fun DuplicatesScreen(
     vm: MainViewModel,
     onOpenTrash: () -> Unit,
+    onGroupOpen: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val allGroups by vm.dupGroups.collectAsStateWithLifecycle()
@@ -101,7 +112,39 @@ fun DuplicatesScreen(
         keepersMap[group.id] = if (mediaId in current) current - mediaId else current + mediaId
     }
 
-    Column(modifier.fillMaxSize()) {
+    // Grup sayfasından dönünce liste kaldığı yerde dursun.
+    val listState = rememberLazyListState()
+    var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val openGroup = openId?.let { id -> allGroups.firstOrNull { it.id == id } }
+    BackHandler(enabled = openGroup != null) { openId = null }
+    LaunchedEffect(openGroup != null) { onGroupOpen(openGroup != null) }
+    DisposableEffect(Unit) { onDispose { onGroupOpen(false) } }
+
+    fun keepAll(group: DupGroup) {
+        keepersMap.remove(group.id)
+        vm.keepAllInGroup(group)
+        openId = null
+    }
+
+    fun trashUnselected(group: DupGroup) {
+        val keepers = keepersFor(group)
+        keepersMap.remove(group.id)
+        vm.resolveDupGroup(group, keepers)
+        openId = null
+    }
+
+    if (openGroup != null) {
+        DupGroupPage(
+            group = openGroup,
+            keepers = keepersFor(openGroup),
+            onBack = { openId = null },
+            onToggleKeeper = { id -> toggleKeeper(openGroup, id) },
+            onInspect = { id -> inspecting = openGroup to id },
+            onKeepAll = { keepAll(openGroup) },
+            onTrashUnselected = { trashUnselected(openGroup) },
+            modifier = modifier,
+        )
+    } else Column(modifier.fillMaxSize()) {
         ScreenHeader("Benzerler", null) { BinPill(queued, onOpenTrash) }
 
         SegmentedTabs(
@@ -127,6 +170,7 @@ fun DuplicatesScreen(
             EmptyDeck(msg, Modifier.fillMaxSize().padding(24.dp))
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
@@ -138,14 +182,9 @@ fun DuplicatesScreen(
                         keepers = keepers,
                         onToggleKeeper = { id -> toggleKeeper(group, id) },
                         onInspect = { id -> inspecting = group to id },
-                        onKeepAll = {
-                            keepersMap.remove(group.id)
-                            vm.keepAllInGroup(group)
-                        },
-                        onTrashUnselected = {
-                            keepersMap.remove(group.id)
-                            vm.resolveDupGroup(group, keepers)
-                        },
+                        onOpen = { openId = group.id },
+                        onKeepAll = { keepAll(group) },
+                        onTrashUnselected = { trashUnselected(group) },
                     )
                 }
             }
@@ -170,21 +209,28 @@ private fun DupGroupCard(
     keepers: Set<Long>,
     onToggleKeeper: (Long) -> Unit,
     onInspect: (Long) -> Unit,
+    onOpen: () -> Unit,
     onKeepAll: () -> Unit,
     onTrashUnselected: () -> Unit,
 ) {
-    val deleteCount = group.photos.count { it.mediaId !in keepers }
-    val deleteBytes = group.photos.filter { it.mediaId !in keepers }.sumOf { it.sizeBytes }
-
     Panel {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClickLabel = "Izgarada aç", onClick = onOpen),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(group.kind.label, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 Text(
                     "${group.photos.size} foto · ${formatDate(group.photos.first().dateTaken)}",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Icon(Glyphs.Forward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -200,22 +246,74 @@ private fun DupGroupCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PillButton(
-                    "Hepsi kalsın", onKeepAll, Modifier.weight(1f),
-                    container = MaterialTheme.colorScheme.outlineVariant,
-                    content = MaterialTheme.colorScheme.onSurface,
-                )
-                PillButton(
-                    if (deleteCount == 0) "Sil" else "$deleteCount sil · ${formatBytes(deleteBytes)}",
-                    onTrashUnselected, Modifier.weight(1.2f),
-                    enabled = deleteCount > 0, container = TrashRed, content = Color.White,
+            DupActions(group, keepers, onKeepAll, onTrashUnselected)
+        }
+    }
+}
+
+@Composable
+private fun DupActions(
+    group: DupGroup,
+    keepers: Set<Long>,
+    onKeepAll: () -> Unit,
+    onTrashUnselected: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val delete = group.photos.filter { it.mediaId !in keepers }
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PillButton(
+            "Hepsi kalsın", onKeepAll, Modifier.weight(1f),
+            container = MaterialTheme.colorScheme.outlineVariant,
+            content = MaterialTheme.colorScheme.onSurface,
+        )
+        PillButton(
+            if (delete.isEmpty()) "Sil" else "${delete.size} sil · ${formatBytes(delete.sumOf { it.sizeBytes })}",
+            onTrashUnselected, Modifier.weight(1.2f),
+            enabled = delete.isNotEmpty(), container = TrashRed, content = Color.White,
+        )
+    }
+}
+
+/** Tek grubun bütün fotoları ızgarada; dokunmak büyütür, köşedeki düğme kalsın/sil arasında değiştirir. */
+@Composable
+private fun DupGroupPage(
+    group: DupGroup,
+    keepers: Set<Long>,
+    onBack: () -> Unit,
+    onToggleKeeper: (Long) -> Unit,
+    onInspect: (Long) -> Unit,
+    onKeepAll: () -> Unit,
+    onTrashUnselected: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxSize()) {
+        ScreenHeader(group.kind.label, onBack) {
+            Text(
+                "${group.photos.size} foto",
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            items(group.photos, key = { it.mediaId }) { p ->
+                DupThumbTile(
+                    photo = p,
+                    isKeeper = p.mediaId in keepers,
+                    isBest = p.mediaId == group.defaultKeeperId,
+                    onOpen = { onInspect(p.mediaId) },
+                    onToggle = { onToggleKeeper(p.mediaId) },
+                    large = true,
                 )
             }
         }
+        DupActions(group, keepers, onKeepAll, onTrashUnselected, Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
     }
 }
 
@@ -226,13 +324,13 @@ private fun DupThumbTile(
     isBest: Boolean,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
+    large: Boolean = false,
 ) {
     val context = LocalContext.current
     val borderColor = if (isKeeper) KeepInk else TrashRed
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            modifier = Modifier
-                .size(124.dp)
+            modifier = (if (large) Modifier.fillMaxWidth().aspectRatio(0.8f) else Modifier.size(124.dp))
                 .clip(RoundedCornerShape(18.dp))
                 .border(3.dp, borderColor, RoundedCornerShape(18.dp))
                 .background(Color.Black)
@@ -242,7 +340,7 @@ private fun DupThumbTile(
                 model = remember(photo.mediaId, photo.dateModified) {
                     ImageRequest.Builder(context)
                         .data(GallerySync.uriOf(photo.mediaId))
-                        .size(360)
+                        .size(if (large) 720 else 360)
                         .build()
                 },
                 contentDescription = photo.displayName,
@@ -256,7 +354,7 @@ private fun DupThumbTile(
                 modifier = Modifier.align(Alignment.TopEnd),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = if (large) Modifier.padding(horizontal = 14.dp, vertical = 14.dp) else Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -296,6 +394,14 @@ private fun DupThumbTile(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
+        if (large) {
+            Text(
+                "${photo.width}×${photo.height} · ${formatDate(photo.dateTaken)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -315,10 +421,7 @@ private fun DupDetailDialog(
     var scale by remember(current.mediaId) { mutableFloatStateOf(1f) }
     var pan by remember(current.mediaId) { mutableStateOf(Offset.Zero) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
+    FullScreenDialog(onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -400,6 +503,7 @@ private fun DupDetailDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF121216))
+                    .navigationBarsPadding()
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
