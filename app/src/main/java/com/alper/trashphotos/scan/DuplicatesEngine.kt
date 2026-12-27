@@ -1,6 +1,7 @@
 package com.alper.trashphotos.scan
 
 import com.alper.trashphotos.data.DupCandidate
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 enum class DupKind(val label: String) {
@@ -22,13 +23,17 @@ object DuplicatesEngine {
 
     private const val ONE_HOUR_MS = 3_600_000L
     private const val MAX_BUCKET_LOOKBACK = 48
+    private const val MAX_TONE_DIFF = 6f
+    private const val MAX_RATIO_DIFF = 0.03f
 
     /**
      * `candidates` dateTaken DESC sıralı gelir.
-     * 1) Birebir kopyalar (hamming <= 1, tarih farkı gözetmeden - çoklu 16-bit dilim indekslemesi)
+     * 1) Aynı fotonun başka hâlleri, ör. WhatsApp kopyası (hamming <= 1 ve [sameLook], tarih farkı gözetmeden)
      * 2) Yakın zamanlı benzer çekimler (<= 1 saat fark, hamming <= maxHamming)
+     *
+     * Görüntü özeti yalnız benzerlik gösterir; "birebir kopya" için [contentHash] (dosya içeriği) de aynı olmalıdır.
      */
-    fun group(candidates: List<DupCandidate>, maxHamming: Int): List<DupGroup> {
+    fun group(candidates: List<DupCandidate>, maxHamming: Int, contentHash: (DupCandidate) -> String?): List<DupGroup> {
         val n = candidates.size
         if (n < 2) return emptyList()
 
@@ -55,7 +60,7 @@ object DuplicatesEngine {
             if (rank[ra] == rank[rb]) rank[ra]++
         }
 
-        // 1) Birebir kopyalar (hamming <= 1): güvercin yuvası ilkesiyle 4 adet 16-bit dilimden en az 3'ü eşleşir.
+        // 1) Aynı fotonun başka hâlleri (hamming <= 1): güvercin yuvası ilkesiyle 4 adet 16-bit dilimden en az 3'ü eşleşir.
         val buckets = Array(4) { HashMap<Int, MutableList<Int>>() }
         for (i in 0 until n) {
             val h = candidates[i].dHash
@@ -67,7 +72,7 @@ object DuplicatesEngine {
                 val start = (list.size - MAX_BUCKET_LOOKBACK).coerceAtLeast(0)
                 for (k in start until list.size) {
                     val j = list[k]
-                    if (ImageMetrics.hamming(h, candidates[j].dHash) <= 1) {
+                    if (ImageMetrics.hamming(h, candidates[j].dHash) <= 1 && sameLook(candidates[i], candidates[j])) {
                         union(i, j)
                     }
                 }
@@ -97,7 +102,7 @@ object DuplicatesEngine {
         for (items in components.values) {
             if (items.size < 2) continue
             val sorted = items.sortedByDescending { it.dateTaken }
-            val isExact = isExactGroup(sorted)
+            val isExact = isExactGroup(sorted, contentHash)
             val kind = if (isExact) DupKind.EXACT else DupKind.SIMILAR
             val keeperId = pickKeeper(sorted, kind)
             groups += DupGroup(
@@ -111,14 +116,21 @@ object DuplicatesEngine {
         return groups.sortedByDescending { it.photos.first().dateTaken }
     }
 
-    private fun isExactGroup(photos: List<DupCandidate>): Boolean {
-        val sample = photos.take(12)
-        for (i in sample.indices) {
-            for (j in i + 1 until sample.size) {
-                if (ImageMetrics.hamming(sample[i].dHash, sample[j].dHash) > 1) return false
-            }
-        }
-        return true
+    /** Özet 64 bit olduğundan alakasız iki ekran görüntüsünde de tutabilir; en-boy oranı ve ışık da uymalı. */
+    private fun sameLook(a: DupCandidate, b: DupCandidate): Boolean {
+        fun close(x: Float?, y: Float?) = x == null || y == null || abs(x - y) <= MAX_TONE_DIFF
+        return abs(ratio(a) - ratio(b)) <= MAX_RATIO_DIFF && close(a.brightness, b.brightness) && close(a.colorStd, b.colorStd)
+    }
+
+    /** Kısa kenar / uzun kenar; yan kaydedilmiş kopya da eşleşsin diye yönden bağımsız. */
+    private fun ratio(p: DupCandidate): Float = minOf(p.width, p.height).toFloat() / maxOf(p.width, p.height, 1)
+
+    /** Dosya ancak boyutlar aynıysa okunur; okunamayan dosya kopya sayılmaz. */
+    private fun isExactGroup(photos: List<DupCandidate>, contentHash: (DupCandidate) -> String?): Boolean {
+        val size = photos.first().sizeBytes
+        if (size <= 0 || photos.any { it.sizeBytes != size }) return false
+        val first = contentHash(photos.first()) ?: return false
+        return photos.drop(1).all { contentHash(it) == first }
     }
 
     private fun pickKeeper(photos: List<DupCandidate>, kind: DupKind): Long {

@@ -23,12 +23,14 @@ import com.alper.trashphotos.data.SwipeScope
 import com.alper.trashphotos.gallery.GallerySync
 import com.alper.trashphotos.gallery.MediaAccess
 import com.alper.trashphotos.gallery.Permissions
+import com.alper.trashphotos.scan.ContentHash
 import com.alper.trashphotos.scan.DupGroup
 import com.alper.trashphotos.scan.DuplicatesEngine
 import com.alper.trashphotos.scan.FilterThresholds
 import com.alper.trashphotos.scan.ScanSettings
 import com.alper.trashphotos.scan.ScanWorker
 import com.alper.trashphotos.scan.StopReason
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -193,12 +195,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Benzerler & Birebir Kopyalar ----------
 
+    private val contentHash = ContentHash(app.contentResolver)
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    val dupGroups: StateFlow<List<DupGroup>> = combine(dao.dupCandidates(), thresholds) { list, t ->
-        list to t.dupHammingMax
-    }.mapLatest { (list, maxHamming) ->
-        withContext(Dispatchers.Default) {
-            DuplicatesEngine.group(list, maxHamming)
+    val dupGroups: StateFlow<List<DupGroup>> = combine(
+        // Derin tarama bu alanları değiştirmez; her yazmada yeniden gruplanmasın.
+        dao.dupCandidates().distinctUntilChanged(),
+        thresholds.map { it.dupHammingMax }.distinctUntilChanged(),
+        ::Pair,
+    ).mapLatest { (list, maxHamming) ->
+        withContext(Dispatchers.IO) {
+            DuplicatesEngine.group(list, maxHamming) {
+                ensureActive()
+                contentHash.of(it)
+            }
         }
     }.state(emptyList())
 

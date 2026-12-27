@@ -172,7 +172,7 @@ abstract class PhotoDao {
     // ---------- Benzerler ----------
 
     @Query(
-        """SELECT mediaId, dateTaken, dateModified, relativePath, displayName, width, height, sizeBytes, dHash, blurVar
+        """SELECT mediaId, dateTaken, dateModified, relativePath, displayName, width, height, sizeBytes, dHash, blurVar, brightness, colorStd
            FROM photos
            WHERE isHidden = 0 AND trashedAt IS NULL AND isReviewed = 0 AND inTrashQueue = 0 AND dHash IS NOT NULL
            ORDER BY dateTaken DESC"""
