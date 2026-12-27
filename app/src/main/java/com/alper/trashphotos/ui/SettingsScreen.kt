@@ -4,27 +4,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +34,6 @@ import com.alper.trashphotos.data.JunkSignal
 import com.alper.trashphotos.scan.FilterThresholds
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val t by vm.thresholds.collectAsStateWithLifecycle()
@@ -52,27 +43,15 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = M
     var resetMessage by remember { mutableStateOf<String?>(null) }
 
     Column(modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Ayarlar & Eşikler") },
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri") }
-            },
-        )
+        ScreenHeader("Ayarlar", onBack)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                "Eşikleri değiştirdiğinde yeniden tarama gerekmez; sonuçlar ham veriden anında hesaplanır.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
             ThresholdCard(
                 title = "Tarama süre limiti",
                 valueLabel = "${t.timeLimitMinutes} dk",
@@ -162,9 +141,9 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = M
                 Text("Varsayılanlara sıfırla")
             }
 
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("İnceleme geçmişi ('Kalsın' işaretleri)", fontWeight = FontWeight.SemiBold)
+            Panel {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("İnceleme geçmişi ('Kalsın' işaretleri)", fontWeight = FontWeight.Medium)
                     Text(
                         "Yanlışlıkla veya hızlıca 'Kalsın' dediklerin tekrar destede görünsün mü?",
                         style = MaterialTheme.typography.bodySmall,
@@ -220,12 +199,12 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, modifier: Modifier = M
 
 @Composable
 private fun JunkPointsCard(t: FilterThresholds, candidateCount: Int, onChange: (FilterThresholds) -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
+    Panel {
+        Column(Modifier.padding(20.dp)) {
             Row(Modifier.fillMaxWidth()) {
-                Text("Silinme adayı puanları", fontWeight = FontWeight.SemiBold)
+                Text("Silinme adayı puanları", fontWeight = FontWeight.Medium)
                 Spacer(Modifier.weight(1f))
-                Text("%,d aday".format(candidateCount), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text("%,d aday".format(candidateCount), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
             }
             StepperRow("Adaylık sınırı", t.junkMinScore, JunkSignal.MIN_SCORE_RANGE, bold = true) {
                 onChange(t.copy(junkMinScore = it))
@@ -248,7 +227,7 @@ private fun JunkPointsCard(t: FilterThresholds, candidateCount: Int, onChange: (
 @Composable
 private fun StepperRow(label: String, value: Int, range: IntRange, bold: Boolean = false, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), fontWeight = if (bold) FontWeight.SemiBold else null)
+        Text(label, Modifier.weight(1f), fontWeight = if (bold) FontWeight.Medium else null)
         TextButton(
             onClick = { onChange(value - 1) },
             enabled = value > range.first,
@@ -258,7 +237,7 @@ private fun StepperRow(label: String, value: Int, range: IntRange, bold: Boolean
             if (value > 0 && !bold) "+$value" else "$value".replace('-', '−'),
             Modifier.width(32.dp),
             textAlign = TextAlign.Center,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Medium,
         )
         TextButton(
             onClick = { onChange(value + 1) },
@@ -278,12 +257,12 @@ private fun ThresholdCard(
     steps: Int,
     onChange: (Float) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
+    Panel {
+        Column(Modifier.padding(20.dp)) {
             Row(Modifier.fillMaxWidth()) {
-                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(title, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.weight(1f))
-                Text(valueLabel, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(valueLabel, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
             }
             Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Slider(

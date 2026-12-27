@@ -3,16 +3,12 @@ package com.alper.trashphotos.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,12 +28,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.gallery.GallerySync
 
 /** Tam ekran, iki parmak veya çift dokunuşla (tek el) yakınlaştırılabilir görüntüleyici. */
 @Composable
-fun PhotoViewer(photo: PhotoEntity, onDismiss: () -> Unit) {
+fun PhotoViewer(mediaId: Long, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
@@ -50,7 +45,7 @@ fun PhotoViewer(photo: PhotoEntity, onDismiss: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .pointerInput(photo.mediaId) {
+                .pointerInput(mediaId) {
                     detectTapGestures(
                         onDoubleTap = { tap ->
                             if (scale > 1.05f) {
@@ -66,7 +61,7 @@ fun PhotoViewer(photo: PhotoEntity, onDismiss: () -> Unit) {
                         },
                     )
                 }
-                .pointerInput(photo.mediaId) {
+                .pointerInput(mediaId) {
                     detectTransformGestures { _, panChange, zoom, _ ->
                         scale = (scale * zoom).coerceIn(1f, 6f)
                         pan = if (scale == 1f) Offset.Zero else pan + panChange
@@ -75,10 +70,10 @@ fun PhotoViewer(photo: PhotoEntity, onDismiss: () -> Unit) {
         ) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(GallerySync.uriOf(photo.mediaId))
+                    .data(GallerySync.uriOf(mediaId))
                     .size(2560)
                     .build(),
-                contentDescription = photo.displayName,
+                contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
@@ -91,14 +86,11 @@ fun PhotoViewer(photo: PhotoEntity, onDismiss: () -> Unit) {
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(8.dp),
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                IconButton(onClick = { sharePhoto(context, photo.mediaId) }) {
-                    Icon(Icons.Filled.Share, "Paylaş", tint = Color.White)
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, "Kapat", tint = Color.White)
-                }
+                CircleButton(Glyphs.Share, "Paylaş", { sharePhoto(context, mediaId) }, container = Color(0x33FFFFFF), content = Color.White)
+                CircleButton(Glyphs.Close, "Kapat", onDismiss, container = Color(0x33FFFFFF), content = Color.White)
             }
         }
     }

@@ -9,22 +9,36 @@ import com.alper.trashphotos.scan.FilterThresholds
  * Eşikler Ayarlar'dan dinamik olarak değiştirilebilir.
  */
 enum class PhotoFilter(val label: String, val needsMl: Boolean = false) {
-    TEXT("📝 Yazılı", needsMl = true),
-    DOCUMENT("🧾 Belge/Afiş", needsMl = true),
-    FACE("🙂 Yüzlü", needsMl = true),
-    NO_FACE("🙈 Yüzsüz", needsMl = true),
-    FOOD("🍔 Yemek", needsMl = true),
-    QR("🔳 QR/Barkod", needsMl = true),
-    WHATSAPP("💬 WhatsApp"),
-    TELEGRAM("✈️ Telegram"),
-    DOWNLOAD("⬇️ İndirilenler"),
-    SCREENSHOT("📱 Ekran görüntüsü"),
-    NO_EXIF("📤 Kamera dışı"),
-    BAD_SHOT("🌫️ Kötü çekim"),
-    LOW_RES("🖼️ Düşük çözünürlük"),
-    OLD_WHATSAPP("🕰️ Eski WhatsApp"),
-    BIG("💾 Büyük dosyalar"),
-    RANDOM("🎲 Karışık");
+    TEXT("Yazılı", needsMl = true),
+    DOCUMENT("Belge/Afiş", needsMl = true),
+    FACE("Yüzlü", needsMl = true),
+    NO_FACE("Yüzsüz", needsMl = true),
+    FOOD("Yemek", needsMl = true),
+    QR("QR/Barkod", needsMl = true),
+    WHATSAPP("WhatsApp"),
+    TELEGRAM("Telegram"),
+    DOWNLOAD("İndirilenler"),
+    SCREENSHOT("Ekran görüntüsü"),
+    NO_EXIF("Kamera dışı"),
+    BAD_SHOT("Kötü çekim"),
+    LOW_RES("Düşük çözünürlük"),
+    OLD_WHATSAPP("Eski WhatsApp"),
+    BIG("Büyük dosyalar"),
+    RANDOM("Karışık");
+
+    /** Yalnız sıralamayı değiştirir, foto elemez. */
+    val isOrdering: Boolean get() = this == BIG || this == RANDOM
+
+    /** Birlikte hep boş sonuç veren karşıtı. */
+    val opposite: PhotoFilter?
+        get() = when (this) {
+            FACE -> NO_FACE
+            NO_FACE -> FACE
+            else -> null
+        }
+
+    /** Bu filtre açılınca geçerli olacak küme. */
+    fun addedTo(current: Set<PhotoFilter>): Set<PhotoFilter> = current + this - setOfNotNull(opposite)
 }
 
 sealed interface SwipeScope {
@@ -32,7 +46,7 @@ sealed interface SwipeScope {
 
     /** Silinme ihtimali yüksek fotoğraflar, en güçlü aday önce. */
     data object Candidates : SwipeScope {
-        override val badgeLabel = "🗑️ Silinme adayları"
+        override val badgeLabel = "Silinme adayları"
     }
 
     data class Month(
@@ -126,6 +140,23 @@ object FilterQuery {
         return SimpleSQLiteQuery(
             "SELECT *, $mask AS junkMask FROM photos WHERE $whereSql " +
                 "ORDER BY ${order(filters, seed, score)} LIMIT $limit",
+            args,
+        )
+    }
+
+    fun grid(
+        filters: Set<PhotoFilter>,
+        seed: Long,
+        now: Long,
+        thresholds: FilterThresholds = FilterThresholds(),
+        scope: SwipeScope? = null,
+        limit: Int? = null,
+    ): SupportSQLiteQuery {
+        val (whereSql, args) = buildWhere(filters, thresholds, scope, now)
+        val score = if (scope == SwipeScope.Candidates) JunkSignal.scoreSql(thresholds, now) else null
+        return SimpleSQLiteQuery(
+            "SELECT mediaId, dateModified, sizeBytes FROM photos WHERE $whereSql " +
+                "ORDER BY ${order(filters, seed, score)}" + (limit?.let { " LIMIT $it" } ?: ""),
             args,
         )
     }

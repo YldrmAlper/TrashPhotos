@@ -89,9 +89,6 @@ abstract class PhotoDao {
     )
     abstract fun deck(limit: Int): Flow<List<PhotoEntity>>
 
-    @Query("UPDATE photos SET isReviewed = :value, reviewedAt = :time WHERE mediaId = :id")
-    abstract suspend fun setReviewed(id: Long, value: Boolean, time: Long?)
-
     @Query("UPDATE photos SET inTrashQueue = :value, queuedAt = :time WHERE mediaId = :id")
     abstract suspend fun setQueued(id: Long, value: Boolean, time: Long?)
 
@@ -102,6 +99,32 @@ abstract class PhotoDao {
 
     @RawQuery(observedEntities = [PhotoEntity::class])
     abstract fun countRaw(query: SupportSQLiteQuery): Flow<Int>
+
+    @RawQuery(observedEntities = [PhotoEntity::class])
+    abstract fun gridRaw(query: SupportSQLiteQuery): Flow<List<GridPhoto>>
+
+    @RawQuery
+    abstract suspend fun countOnce(query: SupportSQLiteQuery): Int
+
+    @RawQuery
+    abstract suspend fun gridOnce(query: SupportSQLiteQuery): List<GridPhoto>
+
+    /** Toplu işaretleme; SQLite değişken sınırı aşılmasın diye parçalı, yarım kalmasın diye tek işlem. */
+    @Transaction
+    open suspend fun markBatch(ids: List<Long>, trashed: Boolean, time: Long) {
+        ids.chunked(500).forEach { if (trashed) markQueuedBatch(it, time) else markReviewedBatch(it, time) }
+    }
+
+    @Transaction
+    open suspend fun unmarkBatch(ids: List<Long>, trashed: Boolean) {
+        ids.chunked(500).forEach { if (trashed) unqueueBatch(it) else unreviewBatch(it) }
+    }
+
+    @Query("UPDATE photos SET inTrashQueue = 0, queuedAt = NULL WHERE mediaId IN (:ids)")
+    abstract suspend fun unqueueBatch(ids: List<Long>)
+
+    @Query("UPDATE photos SET isReviewed = 0, reviewedAt = NULL WHERE mediaId IN (:ids)")
+    abstract suspend fun unreviewBatch(ids: List<Long>)
 
     // ---------- Tarama ----------
 

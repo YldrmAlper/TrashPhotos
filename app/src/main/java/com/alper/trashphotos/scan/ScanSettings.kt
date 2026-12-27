@@ -8,7 +8,10 @@ enum class StopReason(val label: String) {
     CANCELLED("Durduruldu"),
     TIME_LIMIT("Süre limiti doldu, telefon dinlensin"),
     HOT("Telefon çok ısındı, durduruldu"),
-    LOW_BATTERY("Pil düşük, durduruldu"),
+    LOW_BATTERY("Pil düşük, durduruldu");
+
+    /** Kullanıcının istemediği duruş; nedeni ana ekranda yazılır. */
+    val isProblem: Boolean get() = this != FINISHED && this != CANCELLED
 }
 
 data class FilterThresholds(

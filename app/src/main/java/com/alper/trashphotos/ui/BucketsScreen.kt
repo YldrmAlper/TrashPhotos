@@ -1,30 +1,21 @@
 package com.alper.trashphotos.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,16 +23,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.alper.trashphotos.ui.theme.KeepGreen
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BucketsScreen(
     vm: MainViewModel,
-    onBack: () -> Unit,
     onOpenSwipe: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -50,25 +41,19 @@ fun BucketsScreen(
     var tab by remember { mutableIntStateOf(0) }
 
     Column(modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Ay & Klasörler") },
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri") }
-            },
-        )
+        ScreenHeader("Ay ve klasörler", null)
 
-        TabRow(selectedTabIndex = tab) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Aylar (${months.size})") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Klasörler (${folders.size})") })
-        }
+        SegmentedTabs(
+            listOf("Aylar", "Klasörler"), tab, { tab = it },
+            Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
 
         if (tab == 0) {
             if (months.isEmpty()) {
                 EmptyDeck("Gösterilecek ay yok", Modifier.fillMaxSize())
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(14.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -95,7 +80,7 @@ fun BucketsScreen(
                 EmptyDeck("Gösterilecek klasör yok", Modifier.fillMaxSize())
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(14.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -134,47 +119,33 @@ private fun BucketCard(
 ) {
     val pct = if (total > 0) (cleaned * 100f / total).toInt().coerceIn(0, 100) else 100
     val done = pending == 0
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Card(
-        modifier = Modifier
+    Column(
+        Modifier
             .fillMaxWidth()
-            .clickable(enabled = !done, onClick = onClick),
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(enabled = !done, role = Role.Button, onClick = onClick)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (!subtitle.isNullOrBlank() && subtitle != title) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Spacer(Modifier.padding(horizontal = 4.dp))
-                Text(
-                    if (done) "Tamamlandı 🎉" else "%$pct bitti",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (done) KeepGreen else MaterialTheme.colorScheme.primary,
-                )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = if (done) grey else MaterialTheme.colorScheme.onSurface)
+                if (!subtitle.isNullOrBlank() && subtitle != title) Text(subtitle, fontSize = 13.sp, color = grey, maxLines = 1)
             }
-
-            Text(
-                if (done) "%,d / %,d fotoğraf temizlendi".format(cleaned, total)
-                else "Kalan: %,d / %,d foto · %s".format(pending, total, formatBytes(pendingBytes)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            LinearProgressIndicator(
-                progress = { if (total == 0) 1f else cleaned.toFloat() / total },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp),
-            )
+            Text(if (done) "Bitti" else "%$pct", fontSize = 15.sp, color = grey, modifier = Modifier.padding(start = 12.dp))
+        }
+        Text(
+            if (done) "%,d / %,d fotoğraf temizlendi".format(cleaned, total)
+            else "%,d / %,d foto kaldı · %s".format(pending, total, formatBytes(pendingBytes)),
+            fontSize = 13.sp,
+            color = grey,
+        )
+        Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.outlineVariant)) {
+            val part = if (total == 0) 1f else cleaned.toFloat() / total
+            Box(Modifier.fillMaxWidth(part).height(2.dp).background(MaterialTheme.colorScheme.primary))
         }
     }
 }

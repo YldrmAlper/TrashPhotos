@@ -4,11 +4,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,16 +16,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,8 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -49,8 +41,8 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,10 +51,9 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.gallery.GallerySync
-import com.alper.trashphotos.ui.theme.KeepGreen
 import com.alper.trashphotos.ui.theme.TrashRed
-import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 private const val CARD_IMAGE_SIZE = 1280
 
@@ -107,7 +98,7 @@ fun SwipeDeck(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 20.dp),
         ) {
             val widthPx = constraints.maxWidth.toFloat()
             val threshold = widthPx * 0.28f
@@ -128,7 +119,6 @@ fun SwipeDeck(
                     val progress = (abs(offset.value) / threshold).coerceIn(0f, 1f)
                     PhotoCard(
                         photo = next,
-                        reason = reasons[next.mediaId],
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -184,159 +174,118 @@ fun SwipeDeck(
                                 rotationZ = (offset.value / widthPx) * 14f
                             },
                     ) {
-                        PhotoCard(photo = top, reason = reasons[top.mediaId], modifier = Modifier.fillMaxSize())
+                        PhotoCard(photo = top, modifier = Modifier.fillMaxSize())
                         val p = (offset.value / threshold).coerceIn(-1f, 1f)
-                        if (p > 0.05f) SwipeStamp("KALSIN", KeepGreen, p, Alignment.TopStart, -12f)
-                        if (p < -0.05f) SwipeStamp("SİL", TrashRed, -p, Alignment.TopEnd, 12f)
+                        if (p > 0.05f) SwipeStamp("Kalsın", Color(0xFF0C0C0D), p, Alignment.TopStart)
+                        if (p < -0.05f) SwipeStamp("Sil", TrashRed, -p, Alignment.TopEnd)
                     }
                 }
             }
         }
 
-        // Butonlar (tek el erişimi: Sil, Geri al, Paylaş, Kalsın)
+        top?.let { PhotoCaption(it, reasons[it.mediaId]) }
+
+        fun press(toRight: Boolean) {
+            val photo = top ?: return
+            if (animating) return
+            animating = true
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            scope.launch {
+                offset.animateTo(if (toRight) 2000f else -2000f, tween(180))
+                if (toRight) onKeep(photo) else onTrash(photo)
+            }
+        }
+
+        // Tek el erişimi: Sil, Geri al, Paylaş, Kalsın
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilledIconButton(
-                onClick = {
-                    top?.let {
-                        if (!animating) {
-                            animating = true
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            scope.launch { offset.animateTo(-2000f, tween(180)); onTrash(it) }
-                        }
-                    }
-                },
-                enabled = top != null,
-                modifier = Modifier.size(66.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = TrashRed, contentColor = Color.White),
-            ) { Icon(Icons.Filled.Close, "Sil", Modifier.size(32.dp)) }
-
-            FilledTonalIconButton(
-                onClick = {
+            CircleButton(
+                Glyphs.Close, "Sil", { press(false) },
+                enabled = top != null, size = 80.dp, iconSize = 28.dp, container = TrashRed, content = Color.White,
+            )
+            CircleButton(
+                Glyphs.Undo, "Geri al",
+                {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onUndo()
                 },
-                enabled = canUndo,
-                modifier = Modifier.size(50.dp),
-            ) { Icon(Icons.Filled.Refresh, "Geri al") }
+                enabled = canUndo, size = 52.dp,
+            )
+            CircleButton(
+                Glyphs.Share, "Paylaş", { top?.let { sharePhoto(context, it.mediaId) } },
+                enabled = top != null, size = 52.dp,
+            )
+            CircleButton(
+                Glyphs.Check, "Kalsın", { press(true) },
+                enabled = top != null, size = 80.dp, iconSize = 28.dp,
+                container = MaterialTheme.colorScheme.primary, content = MaterialTheme.colorScheme.onPrimary,
+            )
+        }
+    }
+}
 
-            FilledTonalIconButton(
-                onClick = { top?.let { sharePhoto(context, it.mediaId) } },
-                enabled = top != null,
-                modifier = Modifier.size(50.dp),
-            ) { Icon(Icons.Filled.Share, "Paylaş") }
-
-            FilledIconButton(
-                onClick = {
-                    top?.let {
-                        if (!animating) {
-                            animating = true
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            scope.launch { offset.animateTo(2000f, tween(180)); onKeep(it) }
-                        }
-                    }
-                },
-                enabled = top != null,
-                modifier = Modifier.size(66.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = KeepGreen, contentColor = Color.White),
-            ) { Icon(Icons.Filled.Favorite, "Kalsın", Modifier.size(28.dp)) }
+/** Kartın altındaki bilgi: neden aday, nerede, ne zaman, ne kadar yer tutuyor. */
+@Composable
+private fun PhotoCaption(photo: PhotoEntity, reason: String?) {
+    val tags = buildList {
+        if (photo.scanStage >= 2) {
+            photo.charCount?.let { if (it > 0) add("$it harf") }
+            photo.faceCount?.let { if (it > 0) add("$it yüz") }
+            photo.foodScore?.let { if (it >= 0.5f) add("Yemek %${(it * 100).toInt()}") }
+            if (photo.hasBarcode == true) add("QR")
+        }
+        photo.blurVar?.let { if (it < 40f) add("Bulanık") }
+    }
+    val folder = folderName(photo.relativePath)
+    val meta = "${formatDate(photo.dateTaken)} · ${formatBytes(photo.sizeBytes)}" +
+        if (photo.width > 0) " · ${photo.width}×${photo.height}" else ""
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            reason ?: folder,
+            fontSize = 18.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        Text(if (reason != null) "$folder · $meta" else meta, fontSize = 13.sp, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (tags.isNotEmpty()) Text(tags.joinToString(" · "), fontSize = 13.sp, color = grey, maxLines = 1)
+        if (!photo.textSnippet.isNullOrBlank()) {
+            Text("“${photo.textSnippet}”", fontSize = 13.sp, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.SwipeStamp(
-    text: String, color: Color, alpha: Float, align: Alignment, angle: Float,
-) {
+private fun BoxScope.SwipeStamp(text: String, color: Color, alpha: Float, align: Alignment) {
     Text(
         text = text,
-        color = color,
-        fontSize = 34.sp,
-        fontWeight = FontWeight.Black,
+        color = Color.White,
+        fontSize = 20.sp,
+        fontWeight = FontWeight.Medium,
         modifier = Modifier
             .align(align)
-            .padding(28.dp)
-            .rotate(angle)
+            .padding(20.dp)
             .graphicsLayer { this.alpha = alpha }
-            .border(4.dp, color, RoundedCornerShape(8.dp))
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .background(color, CircleShape)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
     )
 }
 
 @Composable
-fun PhotoCard(photo: PhotoEntity, modifier: Modifier = Modifier, reason: String? = null) {
+fun PhotoCard(photo: PhotoEntity, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color.Black),
-    ) {
+    Box(modifier.clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
         AsyncImage(
             model = remember(photo.mediaId, photo.dateModified) { cardImageRequest(context, photo) },
             contentDescription = photo.displayName,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),
         )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-        ) {
-            if (reason != null) {
-                Text(
-                    reason,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .padding(bottom = 6.dp)
-                        .background(TrashRed, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
-            Text(folderName(photo.relativePath), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(
-                "${formatDate(photo.dateTaken)} · ${formatBytes(photo.sizeBytes)}" +
-                    if (photo.width > 0) " · ${photo.width}×${photo.height}" else "",
-                color = Color.White.copy(alpha = 0.8f),
-                fontSize = 13.sp,
-            )
-            val tags = buildList {
-                if (photo.scanStage >= 2) {
-                    photo.charCount?.let { if (it > 0) add("📝 $it kr") }
-                    photo.faceCount?.let { add("👤 $it yüz") }
-                    photo.foodScore?.let { if (it >= 0.5f) add("🍔 %${(it * 100).toInt()}") }
-                    if (photo.hasBarcode == true) add("🔳 QR")
-                }
-                photo.blurVar?.let { if (it < 40f) add("🌫️ Bulanık") }
-            }
-            if (tags.isNotEmpty()) {
-                Text(
-                    tags.joinToString(" · "),
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            if (!photo.textSnippet.isNullOrBlank()) {
-                Text(
-                    "“${photo.textSnippet}”",
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 12.sp,
-                    fontStyle = FontStyle.Italic,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-        }
     }
 }
 

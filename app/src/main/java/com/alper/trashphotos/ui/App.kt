@@ -9,11 +9,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,11 +35,15 @@ import kotlinx.coroutines.delay
 
 private enum class Screen { HOME, SWIPE, BUCKETS, DUPLICATES, TRASH, STATS, SETTINGS }
 
+private val TABS = setOf(Screen.HOME, Screen.DUPLICATES, Screen.BUCKETS, Screen.TRASH)
+
 @Composable
 fun TrashPhotosApp(vm: MainViewModel) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(Permissions.status(context)) }
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    var grid by rememberSaveable { mutableStateOf(false) }
+    var trashFromSwipe by rememberSaveable { mutableStateOf(false) }
     var inForeground by remember { mutableStateOf(true) }
     var sessionStartMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -78,7 +81,21 @@ fun TrashPhotosApp(vm: MainViewModel) {
         if (access != MediaAccess.NONE) vm.sync()
     }
 
-    BackHandler(enabled = screen != Screen.HOME) { screen = Screen.HOME }
+    fun openSwipe(asGrid: Boolean = false) {
+        grid = asGrid
+        screen = Screen.SWIPE
+    }
+
+    fun openTrash(fromSwipe: Boolean) {
+        trashFromSwipe = fromSwipe
+        screen = Screen.TRASH
+    }
+
+    fun back() {
+        screen = if (screen == Screen.TRASH && trashFromSwipe) Screen.SWIPE else Screen.HOME
+    }
+
+    BackHandler(enabled = screen != Screen.HOME) { back() }
 
     Scaffold { padding ->
         val m = Modifier.padding(padding)
@@ -88,61 +105,57 @@ fun TrashPhotosApp(vm: MainViewModel) {
                 onOpenSettings = { context.startActivity(Permissions.appSettingsIntent(context)) },
                 modifier = m,
             )
-        } else when (screen) {
-            Screen.HOME -> HomeScreen(
-                vm = vm,
-                access = access,
-                onStartSwipe = { filter ->
-                    vm.setScope(null)
-                    vm.selectSingleFilter(filter)
-                    screen = Screen.SWIPE
-                },
-                onStartCandidates = {
-                    vm.setScope(SwipeScope.Candidates)
-                    vm.selectSingleFilter(null)
-                    screen = Screen.SWIPE
-                },
-                onOpenBuckets = { screen = Screen.BUCKETS },
-                onOpenDuplicates = { screen = Screen.DUPLICATES },
-                onOpenTrash = { screen = Screen.TRASH },
-                onOpenStats = { screen = Screen.STATS },
-                onOpenSettings = { screen = Screen.SETTINGS },
-                onFixAccess = { permLauncher.launch(Permissions.required()) },
-                modifier = m,
-            )
-            Screen.BUCKETS -> BucketsScreen(
-                vm = vm,
-                onBack = { screen = Screen.HOME },
-                onOpenSwipe = { screen = Screen.SWIPE },
-                modifier = m,
-            )
-            Screen.SWIPE -> SwipeScreen(
-                vm = vm,
-                onBack = { screen = Screen.HOME },
-                onOpenTrash = { screen = Screen.TRASH },
-                modifier = m,
-            )
-            Screen.DUPLICATES -> DuplicatesScreen(
-                vm = vm,
-                onBack = { screen = Screen.HOME },
-                onOpenTrash = { screen = Screen.TRASH },
-                modifier = m,
-            )
-            Screen.TRASH -> TrashScreen(
-                vm = vm,
-                onBack = { screen = Screen.HOME },
-                modifier = m,
-            )
-            Screen.STATS -> StatsScreen(
-                vm = vm,
-                onBack = { screen = Screen.HOME },
-                modifier = m,
-            )
-            Screen.SETTINGS -> SettingsScreen(
-                vm = vm,
-                onBack = { screen = Screen.HOME },
-                modifier = m,
-            )
+            return@Scaffold
+        }
+        Column(m.fillMaxSize()) {
+            val content = Modifier.weight(1f)
+            when (screen) {
+                Screen.HOME -> HomeScreen(
+                    vm = vm,
+                    access = access,
+                    onStartSwipe = { filter ->
+                        vm.setScope(null)
+                        vm.selectSingleFilter(filter)
+                        openSwipe()
+                    },
+                    onStartCandidates = {
+                        vm.showAll(SwipeScope.Candidates)
+                        openSwipe()
+                    },
+                    onStartAll = {
+                        vm.showAll(null)
+                        openSwipe()
+                    },
+                    onOpenStats = { screen = Screen.STATS },
+                    onOpenSettings = { screen = Screen.SETTINGS },
+                    onFixAccess = { permLauncher.launch(Permissions.required()) },
+                    modifier = content,
+                )
+                Screen.SWIPE -> SwipeScreen(
+                    vm = vm,
+                    grid = grid,
+                    onToggleGrid = { grid = !grid },
+                    onBack = ::back,
+                    onOpenTrash = { openTrash(fromSwipe = true) },
+                    modifier = content,
+                )
+                Screen.BUCKETS -> BucketsScreen(vm = vm, onOpenSwipe = { openSwipe() }, modifier = content)
+                Screen.DUPLICATES -> DuplicatesScreen(vm = vm, onOpenTrash = { openTrash(fromSwipe = false) }, modifier = content)
+                Screen.TRASH -> TrashScreen(vm = vm, onBack = if (trashFromSwipe) ::back else null, modifier = content)
+                Screen.STATS -> StatsScreen(vm = vm, onBack = ::back, modifier = content)
+                Screen.SETTINGS -> SettingsScreen(vm = vm, onBack = ::back, modifier = content)
+            }
+            if (screen in TABS && !(screen == Screen.TRASH && trashFromSwipe)) {
+                FloatingNav(
+                    listOf(
+                        NavItem(Glyphs.Cards, "Temizle", screen == Screen.HOME) { screen = Screen.HOME },
+                        NavItem(Glyphs.Similar, "Benzerler", screen == Screen.DUPLICATES) { screen = Screen.DUPLICATES },
+                        NavItem(Glyphs.Calendar, "Ay ve klasörler", screen == Screen.BUCKETS) { screen = Screen.BUCKETS },
+                        NavItem(Glyphs.Trash, "Çöp", screen == Screen.TRASH) { openTrash(fromSwipe = false) },
+                    ),
+                    Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 12.dp),
+                )
+            }
         }
     }
 }
@@ -164,8 +177,8 @@ private fun PermissionScreen(onRequest: () -> Unit, onOpenSettings: () -> Unit, 
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onRequest) { Text("İzin ver") }
+        PillButton("İzin ver", onRequest)
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = onOpenSettings) { Text("Uygulama ayarlarını aç") }
+        TextButton(onClick = onOpenSettings) { Text("Uygulama ayarlarını aç") }
     }
 }
