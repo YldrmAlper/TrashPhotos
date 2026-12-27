@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,25 +22,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -70,20 +59,19 @@ import com.alper.trashphotos.data.DupCandidate
 import com.alper.trashphotos.gallery.GallerySync
 import com.alper.trashphotos.scan.DupGroup
 import com.alper.trashphotos.scan.DupKind
-import com.alper.trashphotos.ui.theme.KeepGreen
 import com.alper.trashphotos.ui.theme.TrashRed
+
+private val KeepInk = Color(0xFF0C0C0D)
 
 private enum class DupTabFilter(val label: String) {
     ALL("Tümü"),
-    SIMILAR("Yakın çekimler"),
-    EXACT("Birebir kopyalar"),
+    SIMILAR("Yakın çekim"),
+    EXACT("Kopya"),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DuplicatesScreen(
     vm: MainViewModel,
-    onBack: () -> Unit,
     onOpenTrash: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -114,55 +102,32 @@ fun DuplicatesScreen(
     }
 
     Column(modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Benzer fotoğraflar") },
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri") }
-            },
-            actions = {
-                IconButton(onClick = onOpenTrash) {
-                    BadgedBox(badge = { if (queued > 0) Badge { Text("$queued") } }) {
-                        Icon(Icons.Filled.Delete, "Çöp kuyruğu")
-                    }
-                }
-            },
-        )
+        ScreenHeader("Benzerler", null) { BinPill(queued, onOpenTrash) }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DupTabFilter.entries.forEach { tab ->
-                FilterChip(
-                    selected = filter == tab,
-                    onClick = { filter = tab },
-                    label = { Text(tab.label) },
-                )
-            }
-        }
+        SegmentedTabs(
+            DupTabFilter.entries.map { it.label }, filter.ordinal, { filter = DupTabFilter.entries[it] },
+            Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
 
         if (groups.isNotEmpty()) {
             Text(
-                "${groups.size} grup · yaklaşık ${formatBytes(totalSavings)} alan kazanılabilir",
+                "${groups.size} grup · ${formatBytes(totalSavings)} açılabilir",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
         }
 
         if (groups.isEmpty()) {
             val msg = if (quickScanned == 0) {
-                "Henüz hızlı tarama yapılmadı.\nAna ekrandan taramayı başlat."
+                "Henüz hızlı tarama yapılmadı.\nTemizle ekranından taramayı başlat."
             } else {
-                "İncelenecek benzer veya kopya fotoğraf yok 🎉"
+                "İncelenecek benzer veya kopya fotoğraf yok"
             }
             EmptyDeck(msg, Modifier.fillMaxSize().padding(24.dp))
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(12.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -211,27 +176,13 @@ private fun DupGroupCard(
     val deleteCount = group.photos.count { it.mediaId !in keepers }
     val deleteBytes = group.photos.filter { it.mediaId !in keepers }.sumOf { it.sizeBytes }
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Panel {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (group.kind == DupKind.EXACT) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                ) {
-                    Text(
-                        group.kind.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+                Text(group.kind.label, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 Text(
                     "${group.photos.size} foto · ${formatDate(group.photos.first().dateTaken)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -253,23 +204,16 @@ private fun DupGroupCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
-                    onClick = onKeepAll,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Hepsi kalsın")
-                }
-                Button(
-                    onClick = onTrashUnselected,
-                    enabled = deleteCount > 0,
-                    colors = ButtonDefaults.buttonColors(containerColor = TrashRed, contentColor = Color.White),
-                    modifier = Modifier.weight(1.4f),
-                ) {
-                    Text(
-                        if (deleteCount == 0) "Silinecek seçilmedi"
-                        else "Kuyruğa at ($deleteCount · ${formatBytes(deleteBytes)})",
-                    )
-                }
+                PillButton(
+                    "Hepsi kalsın", onKeepAll, Modifier.weight(1f),
+                    container = MaterialTheme.colorScheme.outlineVariant,
+                    content = MaterialTheme.colorScheme.onSurface,
+                )
+                PillButton(
+                    if (deleteCount == 0) "Sil" else "$deleteCount sil · ${formatBytes(deleteBytes)}",
+                    onTrashUnselected, Modifier.weight(1.2f),
+                    enabled = deleteCount > 0, container = TrashRed, content = Color.White,
+                )
             }
         }
     }
@@ -284,13 +228,13 @@ private fun DupThumbTile(
     onToggle: () -> Unit,
 ) {
     val context = LocalContext.current
-    val borderColor = if (isKeeper) KeepGreen else TrashRed
+    val borderColor = if (isKeeper) KeepInk else TrashRed
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
                 .size(124.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .border(3.dp, borderColor, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .border(3.dp, borderColor, RoundedCornerShape(18.dp))
                 .background(Color.Black)
                 .clickable(onClick = onOpen),
         ) {
@@ -312,21 +256,21 @@ private fun DupThumbTile(
                 modifier = Modifier.align(Alignment.TopEnd),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = if (isKeeper) Icons.Filled.Check else Icons.Filled.Close,
+                        imageVector = if (isKeeper) Glyphs.Check else Glyphs.Close,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(12.dp),
                     )
                     Spacer(Modifier.width(3.dp))
                     Text(
-                        if (isKeeper) "KALSIN" else "SİL",
+                        if (isKeeper) "Kalsın" else "Sil",
                         color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
             }
@@ -339,7 +283,7 @@ private fun DupThumbTile(
                     Text(
                         "En net",
                         color = Color.White,
-                        fontSize = 10.sp,
+                        fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
@@ -427,7 +371,7 @@ private fun DupDetailDialog(
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(8.dp),
-                ) { Icon(Icons.Filled.Close, "Kapat", tint = Color.White) }
+                ) { Icon(Glyphs.Close, "Kapat", tint = Color.White) }
 
                 Column(
                     modifier = Modifier
@@ -444,7 +388,7 @@ private fun DupDetailDialog(
                     )
                     Text(
                         "Netlik skoru: ${current.blurVar?.toInt() ?: 0}" +
-                            if (current.mediaId == group.defaultKeeperId) " · ⭐ Önerilen" else "",
+                            if (current.mediaId == group.defaultKeeperId) " · Önerilen" else "",
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 12.sp,
                     )
@@ -469,7 +413,7 @@ private fun DupDetailDialog(
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(
                                     width = if (selected) 3.dp else 1.5.dp,
-                                    color = if (selected) Color.White else if (pKeep) KeepGreen else TrashRed,
+                                    color = if (selected) Color.White else if (pKeep) Color.Gray else TrashRed,
                                     shape = RoundedCornerShape(8.dp),
                                 )
                                 .clickable { currentId = p.mediaId },
@@ -490,14 +434,14 @@ private fun DupDetailDialog(
                 Button(
                     onClick = { onToggleKeeper(current.mediaId) },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isKeep) KeepGreen else TrashRed,
-                        contentColor = Color.White,
+                        containerColor = if (isKeep) Color.White else TrashRed,
+                        contentColor = if (isKeep) KeepInk else Color.White,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(if (isKeep) Icons.Filled.Check else Icons.Filled.Close, null)
+                    Icon(if (isKeep) Glyphs.Check else Glyphs.Close, null)
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isKeep) "Kalsın seçili (Sil olarak değiştir)" else "Sil seçili (Kalsın yap)")
+                    Text(if (isKeep) "Kalacak" else "Silinecek")
                 }
             }
         }

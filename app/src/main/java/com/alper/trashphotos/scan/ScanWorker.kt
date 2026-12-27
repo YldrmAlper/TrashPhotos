@@ -1,5 +1,6 @@
 package com.alper.trashphotos.scan
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import androidx.core.app.NotificationCompat
@@ -25,7 +27,9 @@ import com.alper.trashphotos.R
 import com.alper.trashphotos.TrashApp
 import com.alper.trashphotos.gallery.GallerySync
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * İki aşamalı foreground tarama worker'ı:
@@ -41,7 +45,10 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     private val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val battery = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
 
+    private val notifications = ctx.getSystemService(NotificationManager::class.java)
+
     private var startedAt = 0L
+    private var lastNotifiedAt = 0L
     private var done = 0
     private var total = 0
 
@@ -49,7 +56,15 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         startedAt = System.currentTimeMillis()
         val limitMs = ScanSettings.timeLimitMinutes(applicationContext) * 60_000L
         setForeground(foregroundInfo("Hazırlanıyor…"))
+        return try {
+            scan(limitMs)
+        } finally {
+            // İptal anında yazılmış son bildirim ekranda takılı kalmasın.
+            notifications.cancel(NOTIF_ID)
+        }
+    }
 
+    private suspend fun scan(limitMs: Long): Result {
         runCatching { GallerySync.sync(applicationContext, dao, app.stats) }
 
         // ---------- Aşama 1: Hızlı tarama ----------
@@ -57,7 +72,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         if (quickTotal > 0) {
             total = quickTotal
             done = 0
-            setForeground(foregroundInfo("Hızlı tarama: 0 / $quickTotal"))
+            updateNotification("Hızlı tarama: 0 / $quickTotal", force = true)
             loop@ while (true) {
                 val batch = dao.nextAtStage(0, BATCH)
                 if (batch.isEmpty()) break@loop
@@ -65,7 +80,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     checkLimits(limitMs)?.let { return finish(it) }
                     scanQuick(item.mediaId)
                     done++
-                    if (done % 25 == 0) setForeground(foregroundInfo("Hızlı tarama: $done / $quickTotal"))
+                    updateNotification("Hızlı tarama: $done / $quickTotal")
                 }
             }
         }
@@ -75,7 +90,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         if (mlTotal > 0) {
             total = mlTotal
             done = 0
-            setForeground(foregroundInfo("Derin tarama (yazı/yüz/yemek): 0 / $mlTotal"))
+            updateNotification("Derin tarama (yazı/yüz/yemek): 0 / $mlTotal", force = true)
             MlAnalyzer(applicationContext).use { analyzer ->
                 loop@ while (true) {
                     val batch = dao.nextAtStage(1, BATCH)
@@ -84,9 +99,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                         checkLimits(limitMs)?.let { return finish(it) }
                         scanMl(analyzer, item.mediaId)
                         done = (done + 1).coerceAtMost(mlTotal) // yeniden denemeler toplamı aşmasın
-                        if (done % 5 == 0) {
-                            setForeground(foregroundInfo("Derin tarama (yazı/yüz/yemek): $done / $mlTotal"))
-                        }
+                        updateNotification("Derin tarama (yazı/yüz/yemek): $done / $mlTotal")
                     }
                 }
             }
@@ -134,9 +147,13 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     private suspend fun scanMl(analyzer: MlAnalyzer, mediaId: Long) {
         val uri = GallerySync.uriOf(mediaId)
         val res = try {
-            analyzer.analyze(uri)
+            // Tarama durdurulsa da eldeki foto bitirilir: ML Kit çalışırken resmi ve modeli serbest bırakmak yerel çökmeye yol açar.
+            withContext(NonCancellable) { analyzer.analyze(uri) }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: OutOfMemoryError) {
+            Log.w("ScanWorker", "Derin taramada bellek yetmedi: $mediaId", e)
+            MlResult()
         } catch (e: Exception) {
             Log.w("ScanWorker", "Derin tarama başarısız: $mediaId", e)
             MlResult()
@@ -159,7 +176,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             if (t >= PowerManager.THERMAL_STATUS_SEVERE) return false
             if (t < PowerManager.THERMAL_STATUS_MODERATE) return true
             if (isStopped || System.currentTimeMillis() > deadline) return false
-            setForeground(foregroundInfo("Telefon ısındı, soğuması bekleniyor…"))
+            updateNotification("Telefon ısındı, soğuması bekleniyor…", force = true)
             delay(20_000)
         }
     }
@@ -169,10 +186,23 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         return Result.success(workDataOf("reason" to reason.name, "done" to done))
     }
 
-    private fun foregroundInfo(text: String): ForegroundInfo {
-        val nm = applicationContext.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(
+    /**
+     * Yalnız bildirimin yazısını yeniler. Her seferinde setForeground çağırmak servisi yeniden başlatır;
+     * tarama tam o sırada biterse Android uygulamayı "startForeground çağrılmadı" diye kapatır.
+     */
+    private fun updateNotification(text: String, force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (isStopped || (!force && now - lastNotifiedAt < NOTIFY_INTERVAL_MS)) return
+        lastNotifiedAt = now
+        notifications.notify(NOTIF_ID, notification(text))
+    }
+
+    private fun foregroundInfo(text: String) =
+        ForegroundInfo(NOTIF_ID, notification(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+
+    private fun notification(text: String): Notification {
+        if (notifications.getNotificationChannel(CHANNEL) == null) {
+            notifications.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Tarama", NotificationManager.IMPORTANCE_LOW),
             )
         }
@@ -182,7 +212,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             PendingIntent.FLAG_IMMUTABLE,
         )
         val stop = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
-        val n = NotificationCompat.Builder(applicationContext, CHANNEL)
+        return NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("TrashPhotos taranıyor")
             .setContentText(text)
@@ -192,7 +222,6 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             .setProgress(total.coerceAtLeast(1), done, total == 0)
             .addAction(0, "Durdur", stop)
             .build()
-        return ForegroundInfo(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
     companion object {
@@ -200,6 +229,7 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private const val CHANNEL = "scan"
         private const val NOTIF_ID = 42
         private const val BATCH = 100
+        private const val NOTIFY_INTERVAL_MS = 1_000L
         private const val MAX_ML_ATTEMPTS = 3
         private const val THUMB = 320
         private const val MIN_BATTERY = 20

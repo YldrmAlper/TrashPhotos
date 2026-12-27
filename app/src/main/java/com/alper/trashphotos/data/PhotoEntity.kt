@@ -65,6 +65,13 @@ data class DeckPhoto(
     val junkMask: Int,
 )
 
+/** Izgaradaki kare; binlerce foto için tüm satırı taşımamak üzere yalnız gerekenler. */
+data class GridPhoto(
+    val mediaId: Long,
+    val dateModified: Long,
+    val sizeBytes: Long,
+)
+
 data class SyncInfo(
     val mediaId: Long,
     val dateModified: Long,

@@ -12,8 +12,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.alper.trashphotos.TrashApp
+import com.alper.trashphotos.crash.CrashReport
+import com.alper.trashphotos.crash.CrashReporter
 import com.alper.trashphotos.data.DeckPhoto
 import com.alper.trashphotos.data.FilterQuery
+import com.alper.trashphotos.data.GridPhoto
 import com.alper.trashphotos.data.PhotoEntity
 import com.alper.trashphotos.data.PhotoFilter
 import com.alper.trashphotos.data.SwipeScope
@@ -28,14 +31,19 @@ import com.alper.trashphotos.scan.ScanWorker
 import com.alper.trashphotos.scan.StopReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -91,13 +99,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFilter(f: PhotoFilter) {
-        // Yüzlü ve Yüzsüz birlikte hep boş sonuç verir; biri seçilince öteki kalkar.
-        val opposite = when (f) {
-            PhotoFilter.FACE -> PhotoFilter.NO_FACE
-            PhotoFilter.NO_FACE -> PhotoFilter.FACE
-            else -> null
-        }
-        filters.value = filters.value.let { if (f in it) it - f else (it + f).minus(setOfNotNull(opposite)) }
+        filters.value = filters.value.let { if (f in it) it - f else f.addedTo(it) }
+    }
+
+    fun showAll(scope: SwipeScope?) {
+        this.scope.value = scope
+        filters.value = emptySet()
     }
 
     fun selectSingleFilter(f: PhotoFilter?) {
@@ -116,7 +123,67 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .flatMapLatest { (f, t, s) ->
             dao.countRaw(FilterQuery.count(f, System.currentTimeMillis(), t, s))
         }
-        .state(0)
+        .map<Int, Int?> { it }
+        .state(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val gridPhotos: StateFlow<List<GridPhoto>?> = combine(filters, thresholds, scope) { f, t, s -> Triple(f, t, s) }
+        .flatMapLatest { (f, t, s) ->
+            dao.gridRaw(FilterQuery.grid(f, randomSeed, System.currentTimeMillis(), t, s)).throttled(GRID_REFRESH_MS) { it }
+        }
+        .map<List<GridPhoto>, List<GridPhoto>?> { it }
+        .state(null)
+
+    /** Tarama her fotoda tabloya yazar; pahalı sayımlar o hızda değil, en çok bu aralıkla yenilenir. */
+    private val tableChanges = combine(dao.pendingCount(), dao.scannedCount(1), dao.scannedCount(2)) { a, b, c -> Triple(a, b, c) }
+        .distinctUntilChanged()
+
+    /** Her filtre için: şimdiki seçime eklenirse kaç foto kalır. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val filterCounts: StateFlow<Map<PhotoFilter, Int>> =
+        combine(filters, thresholds, scope) { f, t, s -> Triple(f, t, s) }
+            .flatMapLatest { (f, t, s) ->
+                tableChanges.throttled {
+                    val now = System.currentTimeMillis()
+                    PhotoFilter.entries.filter { !it.isOrdering && it !in f }
+                        .associateWith { dao.countOnce(FilterQuery.count(it.addedTo(f), now, t, s)) }
+                }
+            }
+            .state(emptyMap())
+
+    data class Category(val filter: PhotoFilter, val count: Int, val cover: GridPhoto)
+
+    /** Ana ekrandaki dolu kategoriler ve kapak fotoları. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val categories: StateFlow<List<Category>> = thresholds
+        .flatMapLatest { t ->
+            tableChanges.throttled {
+                val now = System.currentTimeMillis()
+                HOME_FILTERS.mapNotNull { f ->
+                    val cover = dao.gridOnce(FilterQuery.grid(setOf(f), randomSeed, now, t, limit = 1)).firstOrNull()
+                        ?: return@mapNotNull null
+                    Category(f, dao.countOnce(FilterQuery.count(setOf(f), now, t)), cover)
+                }
+            }
+        }
+        .state(emptyList())
+
+    /** Ana ekrandaki büyük kart: ilk aday, aday yoksa ilk incelenmemiş foto. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val heroPhoto: StateFlow<GridPhoto?> = thresholds
+        .flatMapLatest { t ->
+            tableChanges.throttled {
+                val now = System.currentTimeMillis()
+                dao.gridOnce(FilterQuery.grid(emptySet(), randomSeed, now, t, SwipeScope.Candidates, limit = 1)).firstOrNull()
+                    ?: dao.gridOnce(FilterQuery.grid(emptySet(), randomSeed, now, t, limit = 1)).firstOrNull()
+            }
+        }
+        .state(null)
+
+    private fun <T, R> Flow<T>.throttled(everyMs: Long = REFRESH_MS, compute: suspend (T) -> R): Flow<R> = conflate().transform {
+        emit(compute(it))
+        delay(everyMs)
+    }
 
     /** Ayarlar'da puan değişince kaç fotonun aday olduğu. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -196,6 +263,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var initialSyncDone by mutableStateOf(false)
         private set
 
+    // ---------- Çökme kaydı ----------
+
+    var crash by mutableStateOf<CrashReport?>(null)
+        private set
+
+    init {
+        viewModelScope.launch {
+            crash = withContext(Dispatchers.IO) { runCatching { CrashReporter.pending(app) }.getOrNull() }
+        }
+    }
+
+    fun dismissCrash() {
+        crash?.let { CrashReporter.dismiss(getApplication(), it) }
+        crash = null
+    }
+
     // ---------- Senkron ----------
 
     fun sync() {
@@ -215,7 +298,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Kaydırma + geri al ----------
 
-    private data class UndoEntry(val mediaId: Long, val trashed: Boolean)
+    private data class UndoEntry(val ids: Set<Long>, val trashed: Boolean)
 
     private val undoStack = ArrayDeque<UndoEntry>()
     var canUndo by mutableStateOf(false)
@@ -227,29 +310,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         canUndo = true
     }
 
-    fun swipeLeft(photo: PhotoEntity) {
-        push(UndoEntry(photo.mediaId, trashed = true))
-        viewModelScope.launch { dao.setQueued(photo.mediaId, true, System.currentTimeMillis()) }
+    /** Artık geri alınamayacak fotoları geçmişten çıkarır. */
+    private fun forget(ids: Set<Long>) {
+        val left = undoStack.map { it.copy(ids = it.ids - ids) }.filter { it.ids.isNotEmpty() }
+        undoStack.clear()
+        undoStack.addAll(left)
+        canUndo = undoStack.isNotEmpty()
     }
 
-    fun swipeRight(photo: PhotoEntity) {
-        push(UndoEntry(photo.mediaId, trashed = false))
-        viewModelScope.launch { dao.setReviewed(photo.mediaId, true, System.currentTimeMillis()) }
+    fun swipeLeft(photo: PhotoEntity) = mark(setOf(photo.mediaId), trashed = true)
+
+    fun swipeRight(photo: PhotoEntity) = mark(setOf(photo.mediaId), trashed = false)
+
+    /** Kuyruğa atar ya da "kalsın" işaretler; toplu işaretleme tek adımda geri alınır. */
+    fun mark(ids: Set<Long>, trashed: Boolean) {
+        if (ids.isEmpty()) return
+        push(UndoEntry(ids, trashed))
+        viewModelScope.launch { dao.markBatch(ids.toList(), trashed, System.currentTimeMillis()) }
     }
 
     fun undo() {
         val e = undoStack.removeLastOrNull() ?: return
         canUndo = undoStack.isNotEmpty()
-        viewModelScope.launch {
-            if (e.trashed) dao.setQueued(e.mediaId, false, null) else dao.setReviewed(e.mediaId, false, null)
-        }
+        viewModelScope.launch { dao.unmarkBatch(e.ids.toList(), e.trashed) }
     }
 
     // ---------- Çöp kuyruğu & Geri yükleme ----------
 
     fun removeFromQueue(mediaId: Long) {
-        undoStack.removeAll { it.mediaId == mediaId }
-        canUndo = undoStack.isNotEmpty()
+        forget(setOf(mediaId))
         viewModelScope.launch { dao.setQueued(mediaId, false, null) }
     }
 
@@ -269,9 +358,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val ids = pendingTrashIds
         pendingTrashIds = emptyList()
         if (!approved || ids.isEmpty()) return
-        val idSet = ids.toSet()
-        undoStack.removeAll { it.mediaId in idSet }
-        canUndo = undoStack.isNotEmpty()
+        forget(ids.toSet())
         viewModelScope.launch {
             statsStore.recordTrashed(dao.moveQueuedToTrashed(ids, System.currentTimeMillis()))
         }
@@ -326,6 +413,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val DECK_SIZE = 20
         const val MAX_UNDO = 50
+        private const val REFRESH_MS = 1_500L
+        private const val GRID_REFRESH_MS = 300L
+        private val HOME_FILTERS = listOf(
+            PhotoFilter.SCREENSHOT, PhotoFilter.BAD_SHOT, PhotoFilter.OLD_WHATSAPP, PhotoFilter.QR,
+            PhotoFilter.TEXT, PhotoFilter.DOCUMENT, PhotoFilter.FACE, PhotoFilter.NO_FACE, PhotoFilter.FOOD,
+            PhotoFilter.WHATSAPP, PhotoFilter.LOW_RES, PhotoFilter.BIG,
+        )
         const val TRASH_BATCH = 500
     }
 }
