@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -86,5 +87,29 @@ fun TickSlider(
                 }
             },
         )
+    }
+}
+
+/** Aynı çizgilerle ilerleme: geçilen kısım dolu, gelinen yerde kırmızı çubuk. */
+@Composable
+fun TickProgress(fraction: Float, ticks: Int, modifier: Modifier = Modifier) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val rest = MaterialTheme.colorScheme.outline
+    val done = fraction >= 1f
+    val current = (fraction * (ticks - 1)).roundToInt()
+    Canvas(modifier.fillMaxWidth().progressSemantics(fraction)) {
+        val thick = 6.dp.toPx()
+        val thin = 3.dp.toPx()
+        for (i in 0 until ticks) {
+            val x = thick / 2 + (size.width - thick) * i / (ticks - 1)
+            val here = i == current && !done
+            drawLine(
+                color = if (here) TrashRed else if (done || i < current) ink else rest,
+                start = Offset(x, if (here) thick / 2 else size.height / 2),
+                end = Offset(x, size.height - thick / 2),
+                strokeWidth = if (here) thick else thin,
+                cap = StrokeCap.Round,
+            )
+        }
     }
 }

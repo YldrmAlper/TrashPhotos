@@ -1,8 +1,5 @@
 package com.alper.trashphotos.ui
 
-import android.content.Intent
-import android.net.Uri
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,11 +28,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,8 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -60,7 +52,7 @@ import com.alper.trashphotos.gallery.GallerySync
 import com.alper.trashphotos.gallery.MediaAccess
 
 /** Kart dışındaki sabit bölümlerin yaklaşık yüksekliği; kart kalan yeri doldurur. */
-private val FIXED_HEIGHT = 330.dp
+private val FIXED_HEIGHT = 354.dp
 private val MIN_HERO_HEIGHT = 280.dp
 
 @Composable
@@ -70,6 +62,7 @@ fun HomeScreen(
     onStartSwipe: (PhotoFilter) -> Unit,
     onStartCandidates: () -> Unit,
     onStartAll: () -> Unit,
+    onOpenScan: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
     onFixAccess: () -> Unit,
@@ -130,7 +123,7 @@ fun HomeScreen(
                 }
             }
 
-            ScanRow(vm)
+            ScanCard(vm, onOpenScan, Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp))
         }
     }
 }
@@ -242,61 +235,6 @@ private fun CategoryCircle(c: MainViewModel.Category, onClick: () -> Unit) {
         )
         if (!c.filter.isOrdering) {
             Text("%,d".format(c.count), fontSize = 13.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun ScanRow(vm: MainViewModel) {
-    val context = LocalContext.current
-    val running by vm.scanRunning.collectAsStateWithLifecycle()
-    val total by vm.totalCount.collectAsStateWithLifecycle()
-    val quick by vm.quickScanned.collectAsStateWithLifecycle()
-    val ml by vm.mlScanned.collectAsStateWithLifecycle()
-    val quickPhase = quick < total
-    val done = if (quickPhase) quick else ml
-    val finished = total > 0 && !quickPhase && ml >= total
-
-    LaunchedEffect(running) { if (!running) vm.refreshLastStop() }
-
-    val power = remember { context.getSystemService(PowerManager::class.java) }
-    var batteryOk by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        batteryOk = power.isIgnoringBatteryOptimizations(context.packageName)
-    }
-
-    Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (finished) "Tarama tamamlandı"
-                    else (if (quickPhase) "Hızlı tarama %,d / %,d" else "Derin tarama %,d / %,d").format(done, total),
-                    fontSize = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val stop = vm.lastStop?.first
-                if (!running && !finished && stop != null && stop.isProblem) {
-                    Text(stop.label, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
-                }
-            }
-            if (running) {
-                TextButton(onClick = vm::stopScan) { Text("Durdur") }
-            } else if (!finished && total > 0) {
-                TextButton(onClick = vm::startScan) { Text(if (quick == 0) "Taramayı başlat" else "Devam et") }
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.outlineVariant)) {
-            val part = if (total == 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth(part).height(2.dp).background(MaterialTheme.colorScheme.primary))
-        }
-        if (!batteryOk && !finished) {
-            TextButton(onClick = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
-                    )
-                }
-            }) { Text("Tarama yarıda kalmasın: pil kısıtlamasını kaldır") }
         }
     }
 }

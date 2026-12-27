@@ -1,5 +1,6 @@
 package com.alper.trashphotos.ui
 
+import android.os.SystemClock
 import android.app.Application
 import android.app.PendingIntent
 import android.os.Bundle
@@ -23,6 +24,8 @@ import com.alper.trashphotos.data.SwipeScope
 import com.alper.trashphotos.gallery.GallerySync
 import com.alper.trashphotos.gallery.MediaAccess
 import com.alper.trashphotos.gallery.Permissions
+import com.alper.trashphotos.scan.ScanProgress
+import com.alper.trashphotos.scan.EtaEstimator
 import com.alper.trashphotos.scan.ContentHash
 import com.alper.trashphotos.scan.DupGroup
 import com.alper.trashphotos.scan.DuplicatesEngine
@@ -253,6 +256,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .map { list -> list.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED } }
         .state(false)
 
+    private val eta = EtaEstimator()
+
+    val scan: StateFlow<ScanProgress> =
+        combine(scanRunning, dao.totalCount(), dao.scannedCount(1), dao.scannedCount(2)) { running, total, quick, deep ->
+            val now = ScanProgress(running, total, quick, deep)
+            if (running && !now.quickPhase) {
+                now.copy(secondsLeft = eta.secondsLeft(SystemClock.elapsedRealtime(), deep, total))
+            } else {
+                eta.reset()
+                now
+            }
+        }.state(ScanProgress())
+
+    /** Tarama sayfasındaki kutular: taramanın bulduğu, henüz incelenmemiş fotoğraflar. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val scanFindings: StateFlow<Map<PhotoFilter, Int>> = thresholds
+        .flatMapLatest { t ->
+            tableChanges.throttled {
+                val now = System.currentTimeMillis()
+                SCAN_FILTERS.associateWith { dao.countOnce(FilterQuery.count(setOf(it), now, t)) }
+            }
+        }
+        .state(emptyMap())
+
     var lastStop by mutableStateOf(ScanSettings.lastStop(app))
         private set
 
@@ -424,6 +451,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         const val DECK_SIZE = 20
         const val MAX_UNDO = 50
         private const val REFRESH_MS = 1_500L
+        val SCAN_FILTERS = listOf(
+            PhotoFilter.TEXT, PhotoFilter.FACE, PhotoFilter.DOCUMENT, PhotoFilter.FOOD, PhotoFilter.QR, PhotoFilter.BAD_SHOT,
+        )
         private const val GRID_REFRESH_MS = 300L
         private val HOME_FILTERS = listOf(
             PhotoFilter.SCREENSHOT, PhotoFilter.BAD_SHOT, PhotoFilter.OLD_WHATSAPP, PhotoFilter.QR,
